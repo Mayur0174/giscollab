@@ -11,7 +11,6 @@ from typing import Optional
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     CheckConstraint,
     Float,
     ForeignKey,

@@ -8,7 +8,7 @@ import uuid
 from datetime import timedelta
 from typing import Any, Dict, Optional, Tuple
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,7 +32,6 @@ from app.services import events as ev
 from app.services.geometry import room_settings, srid_exists
 from app.services.serializers import (
     active_participants,
-    class_to_dict,
     participant_to_dict,
     room_detail,
     room_public_settings,

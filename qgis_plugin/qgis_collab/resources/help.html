@@ -1,0 +1,70 @@
+<html><body style="font-family: sans-serif;">
+<h2>QGIS Collab</h2>
+<p><i>One Map. One Team. Real-Time Collaboration.</i></p>
+<p>QGIS Collab lets a small team (2–5 people, up to 10) annotate the same satellite image at the same time.
+Every polygon, edit and delete is shared instantly through a collaboration server. Your image never leaves your
+computer: every participant loads their own copy.</p>
+
+<h3>Getting started</h3>
+<ol>
+<li>Open <b>Server settings</b> and enter the address your administrator gave you (for example
+<code>https://collab.example.com</code>). Press <b>Test connection</b>.</li>
+<li>Load the satellite image in QGIS.</li>
+<li><b>Create Room</b> (the host) or <b>Join Room</b> (everyone else).</li>
+</ol>
+
+<h3>Creating a room</h3>
+<p>Choose a project name, your display name, a 5-digit secret key, the participant limit, the coordinate system the
+annotations will use, and the classes (Building, Road…). The server gives you a 5-digit <b>Room ID</b>.
+Share the Room ID and, separately, the key. Your <b>host capability</b> is stored in the encrypted QGIS
+authentication database; if that is not possible a one-time <b>recovery token</b> is shown – keep it in a password
+manager. The key alone does not make anyone host.</p>
+
+<h3>Joining a room</h3>
+<p>Enter the Room ID and press <b>Find Room</b>, then the key and your display name and press
+<b>Join Collaboration</b>. Too many wrong keys temporarily block further attempts.</p>
+
+<h3>Drawing</h3>
+<ul>
+<li>Pick a class, press <b>Draw</b>, click on the map to add vertices.</li>
+<li><b>Backspace</b> removes the last vertex, <b>right-click</b>, <b>double-click</b> or <b>Enter</b> finishes,
+<b>Esc</b> cancels.</li>
+<li>Teammates see your polygon grow live in your colour. Snapping follows the room's settings.</li>
+<li>If a polygon is invalid (for example it crosses itself) the problem is highlighted in red and you can keep
+editing it.</li>
+</ul>
+
+<h3>Editing and deleting</h3>
+<ul>
+<li>Press <b>Edit</b> and click an annotation. It is locked for you while you edit, so nobody else can change it at
+the same time. Drag vertices, double-click an edge to add a vertex, right-click a vertex to remove it.
+<b>Enter</b> saves, <b>Esc</b> cancels.</li>
+<li>Press <b>Delete</b> and click an annotation, or select annotations with the QGIS selection tool and press
+<b>Delete selected</b>.</li>
+<li><b>Undo</b>/<b>Redo</b> only affect your own changes and never overwrite a teammate's newer work.</li>
+<li><b>History</b> shows every change. Restoring an older version creates a new revision; nothing is lost.</li>
+</ul>
+
+<h3>Connection problems</h3>
+<p>The status line shows <i>Connected</i>, <i>Reconnecting</i>, <i>Synchronizing</i>, <i>Save failed</i> or
+<i>Conflict detected</i>. The plugin reconnects automatically and catches up on everything you missed. While
+offline you can keep <b>creating</b> annotations (unless the host disabled it); they are stored on your computer and
+uploaded when the connection returns. Changes the server refused appear under <b>Unsynchronised changes</b> where you
+can retry or discard them.</p>
+
+<h3>Satellite image check</h3>
+<p><b>Image check</b> compares your image's coordinate system, extent, size and pixel size with the room's reference
+image so everyone annotates the same scene. Only metadata is compared.</p>
+
+<h3>Import and export</h3>
+<p><b>Export</b> writes GeoJSON or GeoPackage in the room CRS or WGS 84. <b>Import</b> reads polygons from a file or a
+loaded layer, asks you to confirm the coordinate system, maps them to classes and shows a preview (invalid polygons
+and duplicates) before importing.</p>
+
+<h3>Privacy and security</h3>
+<ul>
+<li>Room keys are never stored on disk and are never logged.</li>
+<li>Use an <b>https://</b> server address. Plain HTTP is refused unless you explicitly allow it for testing.</li>
+<li>Diagnostic messages are in <i>View → Panels → Log Messages → QGIS Collab</i>; secrets are redacted.</li>
+</ul>
+</body></html>

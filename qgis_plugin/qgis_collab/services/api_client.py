@@ -160,8 +160,9 @@ class ApiClient(QObject):
     def _parse(self, reply: QNetworkReply, timed_out: bool, raw: bool) -> ApiResult:
         status = reply.attribute(_StatusAttr)
         status = int(status) if status is not None else 0
-        data_bytes = bytes(reply.readAll())
         err = reply.error()
+        # an aborted reply is closed: reading it only produces Qt warnings
+        data_bytes = b"" if err == _OperationCanceled else bytes(reply.readAll())
         if timed_out:
             return ApiResult(0, None, "timeout", "Request timed out", network_error=True, timed_out=True)
         if status == 0 or (err != _NoError and status == 0):
