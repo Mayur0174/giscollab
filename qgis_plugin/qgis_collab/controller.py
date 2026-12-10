@@ -79,6 +79,7 @@ class CollabController(QObject):
         self._cursor_idle.setInterval(CURSOR_IDLE_MS)
         self._cursor_idle.timeout.connect(lambda: self.sync.send("cursor.hidden", {}))
         self._cursor_visible = False
+        self._interactive_ops: set = set()  # edits whose refusal is handled in the editor
 
         s = self.sync
         s.statusChanged.connect(self.stateChanged)
@@ -448,7 +449,18 @@ class CollabController(QObject):
             return
 
         def submit() -> None:
+            op_ref: List[str] = []
+
+            def handled_here() -> None:
+                # The refusal is resolved interactively in the editor (which still
+                # holds the user's geometry), so it must not also wait in the
+                # review queue as a duplicate.
+                if op_ref:
+                    self.sync.discard_op(op_ref[0])
+
             def done(res: ApiResult) -> None:
+                if op_ref:
+                    self._interactive_ops.discard(op_ref[0])
                 if res.ok:
                     self.locks.forget(fid)
                     if self.edit_tool is not None and self.edit_tool.feature_id == fid:
@@ -459,17 +471,21 @@ class CollabController(QObject):
                         self.edit_tool.end()
                     self.message.emit("The connection dropped; your edit is queued and will be retried.", "warning")
                 elif res.error_code == "version_conflict":
+                    handled_here()
                     self.conflictDetected.emit(fid, gj, res)
                 elif res.error_code == "invalid_geometry":
+                    handled_here()
                     self._show_server_issues(geom, res)
-                elif res.error_code in ("lock_required", "lock_expired", "feature_locked", "lock_invalid"):
+                elif res.error_code in ("lock_expired", "feature_locked", "invalid_lock_token", "not_lock_owner"):
+                    handled_here()
                     self.locks.forget(fid)
                     self.message.emit(f"{res.message} Press Enter to try again.", "warning")
                 else:
                     self.message.emit(res.user_message(), "warning")
 
-            self.sync.update_feature(fid, ann.version, geometry=gj, lock_token=self.locks.token(fid),
-                                     release_lock=True, callback=done)
+            op_ref.append(self.sync.update_feature(fid, ann.version, geometry=gj, lock_token=self.locks.token(fid),
+                                                   release_lock=True, callback=done))
+            self._interactive_ops.add(op_ref[0])
 
         if self.locks.holds(fid):
             submit()
@@ -648,6 +664,8 @@ class CollabController(QObject):
         self.leave_room(notify_server=False, reason=reason, message=message)
 
     def _on_op_rejected(self, op, res: ApiResult) -> None:
+        if op.op_id in self._interactive_ops:
+            return  # reported by the editor itself
         self.message.emit(f"A change was refused by the server: {res.user_message()} "
                           "Review it in 'Unsynchronised changes'.", "warning")
 

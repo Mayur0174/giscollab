@@ -734,10 +734,13 @@ class SyncManager(QObject):
             self.recovery.remove(op.op_id)
             return
         self._in_flight.add(op.op_id)
+        self.undoStackChanged.emit()
         self.api.request(method, path, op.payload, lambda res, o=op: self._on_op_result(o, res))
 
     def _on_op_result(self, op: PendingOp, res: ApiResult) -> None:
         self._in_flight.discard(op.op_id)
+        if not self._in_flight:
+            self.undoStackChanged.emit()
         cb = self._callbacks.pop(op.op_id, None)
         undo_info = self._undo_info.pop(op.op_id, {"record": False})
         if res.ok:
@@ -834,19 +837,35 @@ class SyncManager(QObject):
         self.redo_stack.clear()
         self.undoStackChanged.emit()
 
+    @property
+    def has_in_flight(self) -> bool:
+        """True while one of this user's changes awaits the server's answer."""
+        return bool(self._in_flight)
+
     def can_undo(self) -> bool:
-        return bool(self.undo_stack)
+        return bool(self.undo_stack) and not self._in_flight
 
     def can_redo(self) -> bool:
-        return bool(self.redo_stack)
+        return bool(self.redo_stack) and not self._in_flight
+
+    def _busy(self, label: str, callback) -> bool:
+        # The undo stack only records confirmed changes: undoing while a change
+        # is still in flight would target the previous action instead.
+        if not self._in_flight:
+            return False
+        msg = f"Please wait until your last change is saved, then {label} again."
+        self.notification.emit(msg, "info")
+        if callback:
+            callback(False, msg)
+        return True
 
     def undo(self, callback: Optional[Callable[[bool, str], None]] = None) -> None:
-        if self.undo_stack:
+        if self.undo_stack and not self._busy("undo", callback):
             self._transition(self.undo_stack.pop(), forward=False, callback=callback)
             self.undoStackChanged.emit()
 
     def redo(self, callback: Optional[Callable[[bool, str], None]] = None) -> None:
-        if self.redo_stack:
+        if self.redo_stack and not self._busy("redo", callback):
             self._transition(self.redo_stack.pop(), forward=True, callback=callback)
             self.undoStackChanged.emit()
 

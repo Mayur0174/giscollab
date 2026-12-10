@@ -1,0 +1,110 @@
+# QGIS Collab – production deployment
+#
+#   cd deployment
+#   cp env.example .env           # set COLLAB_DOMAIN
+#   ./secrets/generate-secrets.sh # creates the secret files (once)
+#   docker compose up -d --build
+#
+# Only the reverse proxy is published (80/443).  PostgreSQL and the API are
+# reachable only on the internal network.
+
+name: qgis-collab
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: collab
+      POSTGRES_USER: collab
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collab -d collab"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    shm_size: 256mb
+
+  api:
+    build:
+      context: ../backend
+    image: qgis-collab-server:1.0.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      COLLAB_ENVIRONMENT: production
+      COLLAB_DB_HOST: db
+      COLLAB_DB_NAME: collab
+      COLLAB_DB_USER: collab
+      COLLAB_DB_PASSWORD_FILE: /run/secrets/db_password
+      COLLAB_SECRET_PEPPER_FILE: /run/secrets/secret_pepper
+      COLLAB_LOG_LEVEL: ${COLLAB_LOG_LEVEL:-INFO}
+      # The API port is not published; only the proxy on the internal network can reach it.
+      COLLAB_FORWARDED_ALLOW_IPS: "*"
+    secrets: [db_password, secret_pepper]
+    networks: [backend, frontend]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      COLLAB_DOMAIN: ${COLLAB_DOMAIN:?set COLLAB_DOMAIN in .env}
+    volumes:
+      - ./reverse-proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [frontend]
+
+  backup:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/backup/backup-loop.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: collab
+      PGDATABASE: collab
+      PGPASSFILE_SOURCE: /run/secrets/db_password
+      BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    secrets: [db_password, backup_passphrase]
+    volumes:
+      - ./backup:/backup:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    networks: [backend]
+
+networks:
+  backend:
+    internal: true
+  frontend: {}
+
+volumes:
+  db-data: {}
+  caddy-data: {}
+  caddy-config: {}
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
+  secret_pepper:
+    file: ./secrets/secret_pepper
+  backup_passphrase:
+    file: ./secrets/backup_passphrase

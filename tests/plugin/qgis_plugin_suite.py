@@ -43,6 +43,14 @@ from qgis.core import (  # noqa: E402
 APP = QgsApplication([], True)
 APP.initQgis()
 
+if os.environ.get("COLLAB_TEST_EXTRA_CA"):
+    # Test-only: trust a private CA (e.g. Caddy's local CA for https://localhost).
+    from qgis.PyQt.QtNetwork import QSslCertificate, QSslConfiguration
+
+    _cfg = QSslConfiguration.defaultConfiguration()
+    _cfg.setCaCertificates(_cfg.caCertificates() + QSslCertificate.fromPath(os.environ["COLLAB_TEST_EXTRA_CA"]))
+    QSslConfiguration.setDefaultConfiguration(_cfg)
+
 from qgis.gui import QgsMapCanvas, QgsMapMouseEvent  # noqa: E402
 from qgis.PyQt.QtCore import QEvent, QPointF, Qt  # noqa: E402
 from qgis.PyQt.QtGui import QMouseEvent  # noqa: E402
@@ -358,6 +366,34 @@ def test_collaborative_edit_with_lock_and_preview():
     b.set_tool(TOOL_NONE)
 
 
+def test_edit_refused_when_lock_lost():
+    """A's lock disappears and B takes it: A's save is refused in the editor,
+    A keeps the geometry, and nothing is left in A's review queue."""
+    a, b = S.a, S.b
+    fid = S.feature_id
+    a.set_tool(TOOL_EDIT)
+    a.edit_tool.lockRequested.emit(fid)
+    wait_until(lambda: a.edit_tool.feature_id == fid, what="A editing")
+    token = a.locks.token(fid)
+    # the lock vanishes on the server (as if expired) while A still believes it holds it
+    res = call(a.api.request, "DELETE", f"/api/v1/features/{fid}/locks", {"lock_token": token})
+    assert res.ok, res.message
+    res = call(b.locks.acquire, fid)
+    assert res.ok, res.message
+    v = a.edit_tool.geom.vertexAt(0)
+    a.edit_tool.move_vertex(0, QgsPointXY(v.x() + 5, v.y() + 5))
+    S.messages["a"].clear()
+    a.edit_tool.commitRequested.emit(fid, a.edit_tool.canonical_geojson())
+    wait_until(lambda: any("Press Enter to try again" in t for _l, t in S.messages["a"]), what="refusal shown")
+    assert a.edit_tool.feature_id == fid and a.edit_tool.dirty, "geometry kept for retry"
+    assert not a.pending_ops(), [op.status for op in a.pending_ops()]
+    assert not any("Unsynchronised" in t for _l, t in S.messages["a"]), S.messages["a"]
+    assert a.sync.state == "Connected"
+    call(b.locks.release, fid)
+    a.edit_tool.cancelRequested.emit(fid)
+    a.set_tool(TOOL_NONE)
+
+
 def test_version_conflict_goes_to_review():
     a, b = S.a, S.b
     fid = S.feature_id
@@ -384,12 +420,20 @@ def test_delete_and_undo():
     a.delete_features(picked)
     wait_until(lambda: fid not in b.sync.features and b.layers.feature_count() == 0, what="delete at B")
     a.set_tool(TOOL_NONE)
-    assert a.sync.can_undo()
+    # B can see the broadcast before A's own confirmation arrives; until then
+    # undo is unavailable (it would otherwise target A's previous action).
+    wait_until(a.sync.can_undo, what="undo available")
+    top = a.sync.undo_stack[-1]
+    assert top["feature_id"] == fid and top["after"] is None, top
     a.undo()  # compensating restore
     wait_until(lambda: fid in b.sync.features, what="undo restores at B")
     assert b.layers.feature_count() == 1
+    # B may see the broadcast before A's own HTTP response arrives; like the
+    # Redo button, wait until A's redo stack is populated.
+    wait_until(a.sync.can_redo, what="redo available")
     a.redo()  # delete again
     wait_until(lambda: fid not in b.sync.features, what="redo deletes at B")
+    wait_until(a.sync.can_undo, what="undo available")
     a.undo()
     wait_until(lambda: fid in b.sync.features, what="restored again")
 
@@ -607,6 +651,7 @@ TESTS = [
     test_live_drawing_with_mouse_events,
     test_invalid_polygon_is_kept_for_fixing,
     test_collaborative_edit_with_lock_and_preview,
+    test_edit_refused_when_lock_lost,
     test_version_conflict_goes_to_review,
     test_delete_and_undo,
     test_undo_refuses_to_overwrite_teammate,
@@ -637,6 +682,8 @@ def main() -> int:
             results.append((t.__name__, "FAIL", time.monotonic() - start, repr(exc)))
             print(f"FAIL  {t.__name__}: {exc!r}", flush=True)
             traceback.print_exc()
+            for who in ("a", "b"):
+                print(f"      recent messages {who}: {S.messages[who][-4:]}", flush=True)
     try:
         for c in (S.a, S.b):
             if c is not None:

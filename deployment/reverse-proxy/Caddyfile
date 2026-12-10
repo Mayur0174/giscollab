@@ -1,0 +1,48 @@
+# Caddy obtains and renews a TLS certificate automatically for COLLAB_DOMAIN
+# (the DNS name must point to this server and ports 80/443 must be open).
+# WebSocket upgrades (wss://) are proxied transparently.
+# To receive certificate expiry notices, add "email you@example.com" to the
+# global options block below.
+{
+	servers {
+		timeouts {
+			read_header 10s
+			idle 5m
+		}
+	}
+}
+
+{$COLLAB_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Large imports are the biggest legitimate requests.
+	request_body {
+		max_size 64MB
+	}
+
+	@blocked path /docs* /redoc* /openapi.json
+	respond @blocked 404
+
+	reverse_proxy api:8000 {
+		health_uri /health/live
+		health_interval 15s
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

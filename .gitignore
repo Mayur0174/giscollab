@@ -6,8 +6,12 @@ __pycache__/
 venv/
 dist/
 build/
-deployment/.env
-deployment/secrets/*.txt
-!deployment/secrets/README.md
 *.log
 .DS_Store
+
+# deployment secrets and local data
+deployment/.env
+deployment/backups/
+deployment/secrets/*
+!deployment/secrets/README.md
+!deployment/secrets/generate-secrets.sh

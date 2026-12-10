@@ -43,7 +43,7 @@ async def _reset_host(code: str) -> None:
         token = await admin_reset_host(db, code)
     print("New host recovery token (shown once; give it to the new host over a secure channel):")
     print(token)
-    print("In QGIS Collab: Join Room -> 'I have a host recovery token' and paste it.")
+    print("In QGIS Collab: Join Room -> tick 'I am the host on a new computer (use a recovery token)' and paste it.")
 
 
 async def _close_room(code: str, archive: bool) -> None:
