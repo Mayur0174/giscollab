@@ -320,7 +320,8 @@ class MainDock(QDockWidget):
         self._refresh_server_label()
         texts = {"closed": "The room was closed by the host.", "removed": "You were removed from the room.",
                  "expired": "Your session expired. Join again to continue.",
-                 "replaced": "You joined this room from another window."}
+                 "replaced": "You joined this room from another window.",
+                 "incompatible": "The server's protocol version is not supported by this plugin version."}
         if reason != "left":
             self.show_message(message or texts.get(reason, "You left the room."), "warning")
             pending = 0

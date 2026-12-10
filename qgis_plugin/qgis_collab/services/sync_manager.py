@@ -50,7 +50,7 @@ HEARTBEAT_MS = 15000
 WATCHDOG_SECONDS = 45
 RETRY_MS = 10000
 
-SESSION_END_CODES = {4401: "expired", 4403: "removed", 4410: "closed", 4409: "replaced"}
+SESSION_END_CODES = {4401: "expired", 4403: "removed", 4410: "closed", 4409: "replaced", 4400: "incompatible"}
 
 
 class SyncManager(QObject):
@@ -316,6 +316,9 @@ class SyncManager(QObject):
             reason_code = SESSION_END_CODES[code]
             if reason_code == "replaced":
                 msg = "This room was opened in another QGIS window with the same session."
+            elif reason_code == "incompatible":
+                msg = ("The server uses a different collaboration protocol version. "
+                       "Update the QGIS Collab plugin (or ask the administrator to update the server).")
             else:
                 msg = reason or "Your session has ended."
             self._end_session(reason_code, msg)
