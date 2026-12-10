@@ -41,7 +41,7 @@ from .common import (
     status_label,
 )
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 TAGLINE = "One Map. One Team. Real-Time Collaboration."
 SUBTITLE = "Collaborate on geospatial annotations in real time."
 RIGHT_DOCK = qt_enum(Qt, "DockWidgetArea.RightDockWidgetArea", "RightDockWidgetArea")
@@ -376,7 +376,7 @@ class MainDock(QDockWidget):
             TOOL_DELETE: "Click an annotation to delete it.",
         }
         self.tool_hint.setText(hints.get(tool, ""))
-        if tool == TOOL_DELETE:
+        if tool == TOOL_DELETE and self.controller.pick_tool is not None:
             self.controller.pick_tool.picked.connect(self._picked_for_delete)
         else:
             try:
@@ -492,6 +492,8 @@ class MainDock(QDockWidget):
 
     def _on_host_offer(self, data) -> None:
         who = data.get("from_display_name") or "The host"
+        if self.controller.room is None:
+            return
         if confirm(self, "Become host", f"{who} offers you host control of this room. Accept?"):
             def done(res) -> None:
                 self.show_message("You are now the host." if res.ok else res.user_message(),
@@ -499,6 +501,12 @@ class MainDock(QDockWidget):
             self.controller.accept_host_transfer(data["transfer_id"], done)
 
     # ============================================================= actions
+    def _need_room(self) -> bool:
+        if self.controller.room is None:
+            self.show_message("Join or create a room first.", "warning")
+            return False
+        return True
+
     def open_server_settings(self) -> None:
         from .server_settings import ServerSettingsDialog
 
@@ -532,37 +540,51 @@ class MainDock(QDockWidget):
             self.controller.enter_room(dlg.result_data["room"], dlg.result_data["session"])
 
     def open_classes(self) -> None:
+        if not self._need_room():
+            return
         from .class_manager import ClassManagerDialog
 
         exec_dialog(ClassManagerDialog(self.controller, self))
 
     def open_room_settings(self) -> None:
+        if not self._need_room():
+            return
         from .room_settings import RoomSettingsDialog
 
         exec_dialog(RoomSettingsDialog(self.controller, self))
 
     def open_history(self) -> None:
+        if not self._need_room():
+            return
         from .history_dialog import HistoryDialog
 
         ids = self.controller.selected_ids()
         exec_dialog(HistoryDialog(self.controller, self, ids[0] if len(ids) == 1 else None))
 
     def open_export(self) -> None:
+        if not self._need_room():
+            return
         from .export_dialog import ExportDialog
 
         exec_dialog(ExportDialog(self.controller, self))
 
     def open_import(self) -> None:
+        if not self._need_room():
+            return
         from .import_dialog import ImportDialog
 
         exec_dialog(ImportDialog(self.controller, self))
 
     def open_raster(self) -> None:
+        if not self._need_room():
+            return
         from .raster_dialog import RasterDialog
 
         exec_dialog(RasterDialog(self.controller, self))
 
     def open_attributes(self) -> None:
+        if not self._need_room():
+            return
         ids = self.controller.selected_ids()
         if len(ids) != 1:
             self.show_message("Select exactly one annotation (use the QGIS selection tool on the annotation layer).",
@@ -573,6 +595,8 @@ class MainDock(QDockWidget):
         exec_dialog(AttributesDialog(self.controller, ids[0], self))
 
     def delete_selected(self) -> None:
+        if not self._need_room():
+            return
         ids = self.controller.selected_ids()
         if not ids:
             self.show_message("No annotations are selected.", "warning")
@@ -582,6 +606,8 @@ class MainDock(QDockWidget):
             self.controller.delete_features(ids)
 
     def leave(self) -> None:
+        if not self._need_room():
+            return
         n = len(self.controller.pending_ops())
         text = "Leave this room?"
         if n:

@@ -15,7 +15,8 @@ been run, so please treat those items as open until you have checked them in you
 
 | Suite | Command | Result |
 |-------|---------|--------|
-| Full pytest (backend unit, API integration, realtime, concurrency, performance + plugin suite wrapper) | `pytest -q` | **69 passed**, 0 failed (≈38 s) |
+| Full pytest (backend unit, API integration, realtime, concurrency, performance + both plugin wrappers) | `pytest -q` | **70 passed**, 0 failed (≈70 s) |
+| QGIS UI click-through: every dock action and every dialog (13 dialog types), not in a room / as member / as host; Create and Join filled in through the real dialogs; export to GeoJSON and GeoPackage and import back through the dialogs | `tests/plugin/qgis_ui_exercise.py http://127.0.0.1:8765` | **0 errors**, 3 consecutive runs. It also catches exceptions raised inside Qt slots |
 | QGIS plugin end-to-end suite, 2 plugin instances in one QGIS process against a live server over HTTP/WS | `tests/plugin/qgis_plugin_suite.py http://127.0.0.1:8765` | **24 / 24 passed**. Repeated runs: 9 consecutive 24/24 runs after the last fix |
 | Same plugin suite over **HTTPS/WSS** through Caddy, production compose stack | `COLLAB_TEST_EXTRA_CA=<caddy root> ... https://localhost` | **23 / 23 passed**. The 24th scenario, `test_edit_refused_when_lock_lost`, was added later and was only run over HTTP |
 | Alembic migration | `alembic upgrade head`, `downgrade base`, `upgrade head` | OK |
@@ -90,8 +91,8 @@ Measured latency, all on **loopback**, so internet latency comes on top:
 - **One API worker process.** Realtime fan-out runs in process. This comfortably covers the target of 2–10
   users per room and many rooms. Scaling horizontally would need a shared broker such as Redis or Postgres
   `LISTEN/NOTIFY`, which is not implemented.
-- **Polygons only.** Single-part `Polygon` geometries, as the specification requires. MultiPolygon input is
-  rejected unless the room's `allow_multipolygon` setting is turned on.
+- **Polygons only.** Drawing creates single-part polygons. Multi-part polygons (for example from imports) are
+  accepted by default; the host can turn this off in Room settings ("Allow multi-part polygons").
 - **Offline mode is create-only.** Edits and deletes need a connection, which avoids unresolvable conflicts.
   Queued creations sync on reconnect, and any refusals are listed for review.
 - **No user accounts.** Access relies on the room key and the host token, as specified. Anyone who knows a
@@ -130,7 +131,7 @@ production:
 3. `docker compose up -d --build`, then confirm `https://<domain>/health/ready` returns OK.
 4. Copy backups off the server, for example by syncing `deployment/backups/` to other storage, and keep
    `backup_passphrase` somewhere safe outside the server.
-5. Install `dist/qgis_collab-1.0.0.zip` on each annotator's QGIS and set the server URL to
+5. Install `dist/qgis_collab-1.0.1.zip` on each annotator's QGIS and set the server URL to
    `https://<domain>`.
 6. Carry out a pilot session with real users to cover the items under "Not verified".
 

@@ -42,6 +42,15 @@ def qt_enum(owner, scoped: str, flat: str):
 
 
 def exec_dialog(dialog) -> int:
-    """``exec_`` was removed in PyQt6."""
+    """Run a modal dialog and schedule its deletion.
+
+    ``exec_`` was removed in PyQt6. Dialogs are parented to the dock, so without ``deleteLater`` every
+    dialog ever opened would stay alive (with its signal connections and any layers it holds) until the
+    plugin unloads. Deletion is deferred to the event loop, so callers can still read the dialog's
+    results right after this returns.
+    """
     fn = getattr(dialog, "exec", None) or getattr(dialog, "exec_")
-    return fn()
+    try:
+        return fn()
+    finally:
+        dialog.deleteLater()

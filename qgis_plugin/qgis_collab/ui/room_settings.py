@@ -274,11 +274,18 @@ class RoomSettingsDialog(QDialog):
         self.controller.close_room(archive, done)
 
     def _boundary_from_extent(self) -> None:
-        c = self.controller
-        rect = c.bridge.to_canonical_rect(c.canvas.extent())
-        from qgis.core import QgsGeometry
+        from qgis.core import QgsCsException, QgsGeometry
 
-        self._boundary_change = geometry_to_geojson(QgsGeometry.fromRect(rect))
+        c = self.controller
+        try:
+            rect = c.bridge.to_canonical_rect(c.canvas.extent())
+            if rect.isNull() or rect.isEmpty() or rect.width() <= 0 or rect.height() <= 0:
+                raise ValueError("empty extent")
+            boundary = geometry_to_geojson(QgsGeometry.fromRect(rect))
+        except (ValueError, QgsCsException):
+            return set_status(self.status, "The map view has no usable extent. Load your imagery and zoom to the "
+                                           "project area first.", "warning")
+        self._boundary_change = boundary
         self.boundary_label.setText("Boundary: canvas extent (unsaved)")
 
     def _boundary_from_selection(self) -> None:
@@ -286,7 +293,10 @@ class RoomSettingsDialog(QDialog):
         if len(ids) != 1:
             return set_status(self.status, "Select exactly one annotation to use as the boundary.", "warning")
         geom = self.controller.layers.geometry(ids[0])
-        self._boundary_change = geometry_to_geojson(geom)
+        try:
+            self._boundary_change = geometry_to_geojson(geom)
+        except ValueError as exc:
+            return set_status(self.status, f"That annotation cannot be used as a boundary: {exc}.", "warning")
         self.boundary_label.setText("Boundary: selected annotation (unsaved)")
 
     def _clear_boundary(self) -> None:

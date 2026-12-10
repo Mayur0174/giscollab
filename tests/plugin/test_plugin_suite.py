@@ -48,3 +48,19 @@ def test_qgis_plugin_end_to_end(server):
     assert summary is not None, f"plugin suite produced no summary:\n{out[-4000:]}"
     assert summary["failed"] == 0 and proc.returncode == 0, f"plugin suite failures: {summary}\n{out[-6000:]}"
     assert summary["passed"] >= 20
+
+
+UI_EXERCISE = Path(__file__).with_name("qgis_ui_exercise.py")
+
+
+def test_qgis_ui_click_through(server):
+    """Open every dialog and press every dock action (not in a room, as member, as host)."""
+    py = _qgis_python()
+    if py is None:
+        pytest.skip("No Python interpreter with QGIS bindings found (set QGIS_PYTHON)")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    proc = subprocess.run([py, "-X", "faulthandler", str(UI_EXERCISE), server.url], capture_output=True, text=True,
+                          timeout=600, env=env)
+    out = proc.stdout + "\n" + proc.stderr
+    assert proc.returncode == 0, f"UI click-through reported errors or crashed (exit {proc.returncode}):\n{out[-8000:]}"
+    assert '"errors": 0' in proc.stdout, out[-8000:]

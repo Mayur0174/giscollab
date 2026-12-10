@@ -91,6 +91,7 @@ class SessionManager:
     def debug_logging(self, v: bool) -> None:
         self._set("debug_logging", "true" if v else "false")
 
+    @property
     def last_room(self) -> str:
         return str(self._get("last_room", "") or "")
 

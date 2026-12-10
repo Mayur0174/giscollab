@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from qgis.core import (
     QgsCoordinateTransform,
+    QgsCsException,
     QgsFeatureRequest,
     QgsGeometry,
     QgsMapLayerProxyModel,
@@ -166,6 +167,12 @@ class ImportDialog(QDialog):
                     self.copy_attrs.toggled):
             sig.connect(self._invalidate)
         self._source_changed()
+        self.finished.connect(self._release)
+
+    def _release(self, *_args) -> None:
+        """Close the source file when the dialog closes (keeps no file handle open, e.g. on Windows)."""
+        self.layer = None
+        self._file_layer = None
 
     # --------------------------------------------------------------- source
     def _file_changed(self, path: str) -> None:
@@ -271,17 +278,23 @@ class ImportDialog(QDialog):
             if not class_id:
                 skipped += 1
                 continue
-            abstract = g.get()
-            abstract.dropZValue()
-            abstract.dropMValue()
-            if QgsWkbTypes.isCurvedType(g.wkbType()):
-                g = QgsGeometry(g.constGet().segmentize())
-            if xform is not None:
-                g.transform(xform)
+            try:
+                abstract = g.get()
+                abstract.dropZValue()
+                abstract.dropMValue()
+                if QgsWkbTypes.isCurvedType(g.wkbType()):
+                    g = QgsGeometry(g.constGet().segmentize())
+                if xform is not None:
+                    g.transform(xform)
+                geojson = geometry_to_geojson(g)
+            except (ValueError, QgsCsException):
+                # Not convertible (e.g. empty after reprojection): skip it like a feature without geometry.
+                skipped += 1
+                continue
             attrs = {}
             if self.copy_attrs.isChecked():
                 attrs = {n: json_safe(f[n]) for n in names if n != field_name}
-            features.append({"geometry": geometry_to_geojson(g), "class_id": class_id, "attributes": attrs,
+            features.append({"geometry": geojson, "class_id": class_id, "attributes": attrs,
                              "source_id": str(f.id())})
         if not features:
             set_status(self.status, "Nothing to import (no features with a mapped class).", "warning")
