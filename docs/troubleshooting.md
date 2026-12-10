@@ -11,7 +11,7 @@ redacted. Enable *Verbose diagnostic logging* in *Server settings* for more deta
 | *Test connection*: "Cannot reach the collaboration server" | Wrong address, server down, or a firewall. Open `https://<server>/health/ready` in a browser. If QGIS uses a proxy, check *Settings → Options → Network*. |
 | "Plain HTTP is insecure…" | Use `https://`. For a local test server, tick *Allow insecure HTTP*. |
 | SSL/certificate errors | The server's certificate is not trusted. With Caddy and a public DNS name this is automatic. For a private CA, import it into *Settings → Options → Authentication → Certificate Manager*. |
-| Status stays *Reconnecting* | REST works but the WebSocket is blocked. The reverse proxy must allow WebSocket upgrades on `/ws/` (see deployment.md §2). Corporate proxies that block WebSockets need an exception. |
+| Status stays *Reconnecting*, or teammates show as offline | The room was created or joined (that uses HTTPS), but the live connection (WebSocket) fails. Since 1.0.2 the panel shows the reason after "attempt N –", and *Server settings → Test connection* checks the live connection too and explains a failure. Common causes: the reverse proxy or tunnel does not pass WebSocket upgrades on `/ws/` (see deployment.md §2); a proxy configured in *QGIS → Settings → Options → Network* that blocks WebSockets; a certificate QGIS does not trust; or an antivirus or firewall doing HTTPS inspection. The *QGIS Collab* tab in *Log Messages* has `WebSocket:` lines with the details. |
 | "The server uses a different collaboration protocol version" | Plugin and server are incompatible. Update the plugin (Install from ZIP) or ask the administrator to update the server. |
 
 ## Joining
@@ -30,6 +30,8 @@ redacted. Enable *Verbose diagnostic logging* in *Server settings* for more deta
 
 | Symptom | Cause and fix |
 |---------|---------------|
+| A change made with a QGIS editing tool snaps back | The server refused it, and the panel says why: a teammate is editing that polygon with the panel's Edit tool, changed it a moment before you, or the shape is invalid. Repeat the edit when possible. |
+| QGIS's Undo does nothing after an edit on the shared layer | Each finished edit is saved at once, which clears QGIS's undo history. Use the panel's **Undo**. |
 | Nothing happens when I click with Draw | No class is selected, or the map tool was changed. Press Draw again. Check that the panel shows *Connected* (or that offline drawing is allowed). |
 | "Invalid geometry: Self-intersection" | The outline crosses itself. Press Backspace to remove the last vertices and redraw. The red marker shows the location. |
 | "Outside the project boundary" | The host set a boundary. Keep the polygon inside it. |

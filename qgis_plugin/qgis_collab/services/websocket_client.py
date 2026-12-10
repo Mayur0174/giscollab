@@ -21,12 +21,15 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from qgis.PyQt.QtCore import QObject, QTimer, QUrl, pyqtSignal
-from qgis.PyQt.QtNetwork import QAbstractSocket, QSslSocket, QTcpSocket
+from qgis.PyQt.QtNetwork import QAbstractSocket, QNetworkProxy, QNetworkProxyQuery, QSslSocket, QTcpSocket
 
 from ..utils import logging as log
 from ..utils.compat import qt_enum
 
 _UNCONNECTED = qt_enum(QAbstractSocket, "SocketState.UnconnectedState", "UnconnectedState")
+_HTTP_PROXY = qt_enum(QNetworkProxy, "ProxyType.HttpProxy", "HttpProxy")
+_SOCKS5_PROXY = qt_enum(QNetworkProxy, "ProxyType.Socks5Proxy", "Socks5Proxy")
+_NO_PROXY = qt_enum(QNetworkProxy, "ProxyType.NoProxy", "NoProxy")
 
 try:  # pragma: no cover - depends on the QGIS build
     from qgis.PyQt.QtWebSockets import QWebSocket  # type: ignore
@@ -150,6 +153,13 @@ class Rfc6455Transport(BaseTransport):
         self._state = self.CONNECTING
         sock = QSslSocket(self) if secure else QTcpSocket(self)
         self._sock = sock
+        # Use the same proxy and trusted CAs as QGIS uses for the REST requests (QgsNetworkAccessManager),
+        # so that the live channel works wherever the rest of the plugin does.
+        proxy = qgis_proxy_for(url)
+        if proxy is not None:
+            sock.setProxy(proxy)
+        if secure:
+            apply_qgis_ca_certificates(sock)
         sock.readyRead.connect(self._on_ready_read)
         sock.disconnected.connect(self._on_socket_disconnected)
         try:
@@ -385,6 +395,57 @@ def _mask_fast(payload: bytes, mask: bytes) -> bytes:
     key = int.from_bytes((mask * reps)[:n], "big")
     data = int.from_bytes(payload, "big")
     return (data ^ key).to_bytes(n, "big")
+
+
+def apply_qgis_ca_certificates(sock: QSslSocket) -> None:
+    """Trust what QGIS trusts.
+
+    QGIS applies its own CA list (system roots plus certificates from the QGIS authentication database) to
+    every request made with QgsNetworkAccessManager. A raw QSslSocket only gets Qt's default configuration,
+    which on Windows may lack roots that QGIS knows about, so the REST calls would succeed while the
+    WebSocket handshake fails with a certificate error. This adds QGIS's trusted CAs; it never disables
+    verification.
+    """
+    try:
+        from qgis.core import QgsApplication
+
+        am = QgsApplication.authManager()
+        extra = list(am.trustedCaCertsCache()) if am is not None and not am.isDisabled() else []
+    except Exception:  # pragma: no cover - auth system unavailable
+        extra = []
+    if not extra:
+        return
+    cfg = sock.sslConfiguration()
+    have = {bytes(c.toDer()) for c in cfg.caCertificates()}
+    merged = list(cfg.caCertificates()) + [c for c in extra if bytes(c.toDer()) not in have]
+    cfg.setCaCertificates(merged)
+    sock.setSslConfiguration(cfg)
+
+
+def qgis_proxy_for(ws_url: str) -> Optional[QNetworkProxy]:
+    """Return the proxy QGIS would use for the equivalent http(s) URL, if one is configured.
+
+    Only proxies that can tunnel a raw connection (HTTP CONNECT or SOCKS5) are returned; ``None`` means
+    "keep Qt's default", which is what happens when QGIS has no proxy configured.
+    """
+    try:
+        from qgis.core import QgsNetworkAccessManager
+
+        nam = QgsNetworkAccessManager.instance()
+        http_url = "https://" + ws_url[len("wss://"):] if ws_url.startswith("wss://") else (
+            "http://" + ws_url[len("ws://"):] if ws_url.startswith("ws://") else ws_url)
+        candidates = []
+        factory = nam.proxyFactory()
+        if factory is not None:
+            candidates = list(factory.queryProxy(QNetworkProxyQuery(QUrl(http_url))))
+        if not candidates:
+            candidates = [nam.proxy()]
+    except Exception:  # pragma: no cover
+        return None
+    for p in candidates:
+        if p.type() in (_HTTP_PROXY, _SOCKS5_PROXY, _NO_PROXY):
+            return p
+    return None
 
 
 def create_transport(parent: Optional[QObject] = None, prefer_native: bool = True) -> BaseTransport:

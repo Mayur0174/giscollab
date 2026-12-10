@@ -1,7 +1,7 @@
-"""Export annotations to GeoJSON or GeoPackage.
+"""Export annotations to GeoJSON, Shapefile or GeoPackage.
 
-The server produces GeoJSON (in WGS 84 or the room CRS); GeoPackage output is
-written locally with ``QgsVectorFileWriter`` from that GeoJSON.
+The server produces GeoJSON (in WGS 84 or the room CRS); Shapefile and GeoPackage
+output is written locally with ``QgsVectorFileWriter`` from that GeoJSON.
 """
 from __future__ import annotations
 
@@ -37,8 +37,33 @@ def write_geojson(fc: dict, path: str) -> None:
         json.dump(fc, fh, ensure_ascii=False)
 
 
+FORMATS = [
+    # key, label, extension, file filter
+    ("geojson", "GeoJSON (.geojson)", ".geojson", "GeoJSON (*.geojson)"),
+    ("shp", "ESRI Shapefile (.shp)", ".shp", "ESRI Shapefile (*.shp)"),
+    ("shp+geojson", "Shapefile + GeoJSON (both, same name)", ".shp", "ESRI Shapefile (*.shp)"),
+    ("gpkg", "GeoPackage (.gpkg)", ".gpkg", "GeoPackage (*.gpkg)"),
+]
+EXTENSIONS = {k: ext for k, _l, ext, _f in FORMATS}
+FILTERS = {k: flt for k, _l, _e, flt in FORMATS}
+
+
 def write_gpkg(fc: dict, path: str, layer_name: str) -> Optional[str]:
     """Convert a GeoJSON FeatureCollection to GeoPackage. Returns an error message or None."""
+    return write_ogr(fc, path, "GPKG", layer_name)
+
+
+def write_shapefile(fc: dict, path: str) -> Optional[str]:
+    """Convert a GeoJSON FeatureCollection to an ESRI Shapefile (.shp/.shx/.dbf/.prj/.cpg).
+
+    Shapefile limits apply: field names longer than 10 characters are shortened and text longer than 254
+    characters is cut. Returns an error message or None.
+    """
+    return write_ogr(fc, path, "ESRI Shapefile", os.path.splitext(os.path.basename(path))[0])
+
+
+def write_ogr(fc: dict, path: str, driver: str, layer_name: str) -> Optional[str]:
+    """Convert a GeoJSON FeatureCollection with an OGR driver. Returns an error message or None."""
     fd, tmp = tempfile.mkstemp(suffix=".geojson")
     os.close(fd)
     try:
@@ -47,13 +72,15 @@ def write_gpkg(fc: dict, path: str, layer_name: str) -> Optional[str]:
         if not src.isValid():
             return "Could not read the exported data."
         opts = QgsVectorFileWriter.SaveVectorOptions()
-        opts.driverName = "GPKG"
+        opts.driverName = driver
         opts.layerName = layer_name
         opts.fileEncoding = "UTF-8"
+        if src.featureCount() == 0 and driver == "ESRI Shapefile":
+            return "There is nothing to export (a Shapefile cannot be empty and untyped)."
         res = QgsVectorFileWriter.writeAsVectorFormatV3(src, path, QgsCoordinateTransformContext(), opts)
         err, msg = res[0], res[1] if len(res) > 1 else ""
         if err != QgsVectorFileWriter.NoError:
-            return msg or "GeoPackage export failed."
+            return msg or f"{driver} export failed."
         return None
     finally:
         try:
@@ -72,8 +99,8 @@ class ExportDialog(QDialog):
         lay = QVBoxLayout(self)
         form = QFormLayout()
         self.fmt = QComboBox()
-        self.fmt.addItem("GeoJSON (.geojson)", "geojson")
-        self.fmt.addItem("GeoPackage (.gpkg)", "gpkg")
+        for key, label, _ext, _flt in FORMATS:
+            self.fmt.addItem(label, key)
         self.fmt.currentIndexChanged.connect(self._fmt_changed)
         form.addRow("Format", self.fmt)
         self.crs = QComboBox()
@@ -117,12 +144,12 @@ class ExportDialog(QDialog):
         lay.addLayout(row)
 
     def _fmt_changed(self) -> None:
-        gpkg = self.fmt.currentData() == "gpkg"
-        self.file.setFilter("GeoPackage (*.gpkg)" if gpkg else "GeoJSON (*.geojson)")
+        fmt = self.fmt.currentData()
+        self.file.setFilter(FILTERS[fmt])
         path = self.file.filePath()
         if path:
             base = os.path.splitext(path)[0]
-            self.file.setFilePath(base + (".gpkg" if gpkg else ".geojson"))
+            self.file.setFilePath(base + EXTENSIONS[fmt])
 
     def _class_ids(self) -> Optional[List[str]]:
         ids, total = [], self.classes.count()
@@ -140,7 +167,7 @@ class ExportDialog(QDialog):
         if not path:
             return set_status(self.status, "Choose where to save the file.", "warning")
         fmt = self.fmt.currentData()
-        ext = ".gpkg" if fmt == "gpkg" else ".geojson"
+        ext = EXTENSIONS[fmt]
         if not path.lower().endswith(ext):
             path += ext
         class_ids = self._class_ids()
@@ -164,15 +191,22 @@ class ExportDialog(QDialog):
                 return set_status(self.status, res.user_message(), "warning")
             fc = res.data
             n = len(fc.get("features", []))
+            written = [path]
             try:
                 if fmt == "gpkg":
                     err = write_gpkg(fc, path, f"collab_{c.room.room_code}")
-                    if err:
-                        return set_status(self.status, err, "warning")
+                elif fmt in ("shp", "shp+geojson"):
+                    err = write_shapefile(fc, path)
+                    if not err and fmt == "shp+geojson":
+                        written.append(os.path.splitext(path)[0] + ".geojson")
+                        write_geojson(fc, written[-1])
                 else:
+                    err = None
                     write_geojson(fc, path)
+                if err:
+                    return set_status(self.status, err, "warning")
             except OSError as exc:
                 return set_status(self.status, f"Could not write the file: {exc}", "warning")
-            set_status(self.status, f"Exported {n} annotation(s) to {path}", "success")
+            set_status(self.status, f"Exported {n} annotation(s) to {' and '.join(written)}", "success")
 
         c.export_geojson(crs, done, class_ids=class_ids, feature_ids=feature_ids, bbox=bbox)

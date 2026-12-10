@@ -6,11 +6,16 @@ features:
 * ``single``    - one layer with a categorised renderer by class (Mode A);
 * ``per_class`` - one layer per annotation class (Mode B).
 
-Layers are read-only memory layers in the room's canonical CRS (QGIS
-reprojects them on the fly).  Updates are incremental (add / change /
-delete individual features through the data provider), so the map extent,
+Layers are memory layers in the room's canonical CRS (QGIS reprojects them
+on the fly).  Updates from the server are incremental (add / change / delete
+individual features through the data provider), so the map extent,
 unrelated layers and any active map tool are left undisturbed and no
 "unsaved edits" state is created.
+
+While in a room the annotation layers can be edited with QGIS's own editing
+tools; :mod:`native_editing` turns each completed QGIS edit into a server
+operation.  Feature attributes other than the class and the free-form
+attributes are read-only.
 """
 from __future__ import annotations
 
@@ -19,6 +24,8 @@ from typing import Dict, List, Optional, Tuple
 
 from qgis.core import (
     QgsCategorizedSymbolRenderer,
+    QgsEditFormConfig,
+    QgsEditorWidgetSetup,
     QgsFeature,
     QgsField,
     QgsFields,
@@ -33,7 +40,7 @@ from qgis.core import (
     QgsSpatialIndex,
     QgsVectorLayer,
 )
-from qgis.PyQt.QtCore import QObject, QVariant
+from qgis.PyQt.QtCore import QObject, QVariant, pyqtSignal
 from qgis.PyQt.QtGui import QColor
 
 from ..models.annotation import Annotation, AnnotationClass
@@ -82,7 +89,13 @@ def _symbol(klass: Optional[AnnotationClass], pending: bool = False) -> QgsFillS
     return QgsFillSymbol.createSimple(props)
 
 
+EDITABLE_FIELDS = ("class_id", "attributes")
+
+
 class LayerManager(QObject):
+    layerCreated = pyqtSignal(object)   # QgsVectorLayer (annotation layer)
+    layerRemoved = pyqtSignal(str)      # layer id
+
     def __init__(self, project: Optional[QgsProject] = None, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self.project = project or QgsProject.instance()
@@ -92,6 +105,7 @@ class LayerManager(QObject):
         self.layers: Dict[str, QgsVectorLayer] = {}   # key: "__all__" or class id
         self.pending_layer: Optional[QgsVectorLayer] = None
         self._index: Dict[str, Tuple[str, int]] = {}  # feature id -> (layer key, qgs fid)
+        self._rev: Dict[Tuple[str, int], str] = {}    # (layer key, qgs fid) -> feature id
         self._spatial = QgsSpatialIndex()
         self._sid: Dict[str, int] = {}                # feature id -> spatial index id
         self._sid_rev: Dict[int, str] = {}
@@ -118,10 +132,61 @@ class LayerManager(QObject):
         layer.updateFields()
         layer.setCustomProperty(LAYER_PROP, key)
         layer.setCustomProperty("skipMemoryLayersCheck", 1)
-        layer.setReadOnly(True)
+        self._configure_form(layer)
         self.project.addMapLayer(layer, False)
         self.group.addLayer(layer)
+        self.layerCreated.emit(layer)
         return layer
+
+    def _configure_form(self, layer: QgsVectorLayer) -> None:
+        """No attribute pop-up when digitizing; the class is a drop-down; bookkeeping fields are read-only."""
+        cfg = layer.editFormConfig()
+        cfg.setSuppress(QgsEditFormConfig.SuppressOn)
+        for i, f in enumerate(layer.fields()):
+            cfg.setReadOnly(i, f.name() not in EDITABLE_FIELDS)
+        layer.setEditFormConfig(cfg)
+        self._class_widget(layer)
+
+    def _class_widget(self, layer: QgsVectorLayer) -> None:
+        if self.room is None:
+            return
+        idx = layer.fields().indexOf("class_id")
+        if idx < 0:
+            return
+        values = [{k.name: k.id} for k in self.room.sorted_classes()]
+        layer.setEditorWidgetSetup(idx, QgsEditorWidgetSetup("ValueMap", {"map": values}))
+
+    # ------------------------------------------------------ native editing
+    def key_of(self, layer: QgsVectorLayer) -> Optional[str]:
+        key = layer.customProperty(LAYER_PROP)
+        return key if key in self.layers and self.layers[key] is layer else None
+
+    def annotation_id_at(self, key: str, qfid: int) -> Optional[str]:
+        return self._rev.get((key, qfid))
+
+    def local_ref(self, feature_id: str) -> Optional[Tuple[str, int]]:
+        return self._index.get(feature_id)
+
+    def forget(self, feature_id: str) -> None:
+        """Drop the bookkeeping for a feature that QGIS already removed from the layer."""
+        entry = self._index.pop(feature_id, None)
+        if entry is not None:
+            self._rev.pop(entry, None)
+        self._spatial_drop(feature_id)
+
+    def delete_local(self, key: str, qfid: int) -> None:
+        """Remove a feature from a layer without touching the annotation model (e.g. a temporary copy)."""
+        layer = self.layers.get(key)
+        if layer is not None:
+            layer.dataProvider().deleteFeatures([qfid])
+            self._touched(layer)
+
+    def _touched(self, layer: QgsVectorLayer) -> None:
+        """Changes made through the data provider bypass the layer's edit signals: refresh caches."""
+        layer.updateExtents()
+        if layer.isEditable():
+            layer.dataChanged.emit()  # snapping / vertex tool indexes are rebuilt from this
+        layer.triggerRepaint()
 
     def _create_layers(self) -> None:
         if self.mode == "single":
@@ -165,10 +230,11 @@ class LayerManager(QObject):
             cats = [QgsRendererCategory(k.id, _symbol(k), k.name) for k in self.room.sorted_classes()]
             renderer = QgsCategorizedSymbolRenderer("class_id", cats)
             layer.setRenderer(renderer)
+            self._class_widget(layer)
             layer.triggerRepaint()
         else:
             for klass in self.room.sorted_classes():
-                self._ensure_class_layer(klass)
+                self._class_widget(self._ensure_class_layer(klass))
             for key in [k for k in self.layers if k not in self.room.classes]:
                 layer = self.layers[key]
                 if layer.featureCount() == 0:
@@ -204,12 +270,17 @@ class LayerManager(QObject):
         layer = self.layers.pop(key, None)
         if layer is not None:
             try:
-                self.project.removeMapLayer(layer.id())
+                lid = layer.id()
+                if layer.isEditable():
+                    layer.rollBack()
+                self.layerRemoved.emit(lid)
+                self.project.removeMapLayer(lid)
             except RuntimeError:
                 pass
 
     def _reset_index(self) -> None:
         self._index.clear()
+        self._rev.clear()
         self._spatial = QgsSpatialIndex()
         self._sid.clear()
         self._sid_rev.clear()
@@ -266,10 +337,10 @@ class LayerManager(QObject):
                 continue
             for (ann, _), f in zip(items, added):
                 self._index[ann.id] = (key, f.id())
+                self._rev[(key, f.id())] = ann.id
                 self._spatial_put(ann.id, f.geometry())
         for layer in self.layers.values():
-            layer.updateExtents()
-            layer.triggerRepaint()
+            self._touched(layer)
 
     def upsert(self, ann: Annotation) -> None:
         layer = self._layer_for(ann)
@@ -291,25 +362,25 @@ class LayerManager(QObject):
                 log.error(f"Could not add annotation {ann.id} to the local layer")
                 return
             self._index[ann.id] = (key, added[0].id())
+            self._rev[(key, added[0].id())] = ann.id
         else:
             qfid = existing[1]
             dp.changeGeometryValues({qfid: geom})
             attrs = self._attrs(ann)
             dp.changeAttributeValues({qfid: {i: v for i, v in enumerate(attrs)}})
         self._spatial_put(ann.id, geom)
-        layer.updateExtents()
-        layer.triggerRepaint()
+        self._touched(layer)
 
     def remove(self, feature_id: str) -> None:
         entry = self._index.pop(feature_id, None)
         self._spatial_drop(feature_id)
         if entry is None:
             return
+        self._rev.pop(entry, None)
         layer = self.layers.get(entry[0])
         if layer is not None:
             layer.dataProvider().deleteFeatures([entry[1]])
-            layer.updateExtents()
-            layer.triggerRepaint()
+            self._touched(layer)
 
     # -------------------------------------------------------- spatial index
     def _spatial_put(self, fid: str, geom: QgsGeometry) -> None:

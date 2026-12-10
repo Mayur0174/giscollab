@@ -15,10 +15,11 @@ been run, so please treat those items as open until you have checked them in you
 
 | Suite | Command | Result |
 |-------|---------|--------|
-| Full pytest (backend unit, API integration, realtime, concurrency, performance + both plugin wrappers) | `pytest -q` | **70 passed**, 0 failed (≈70 s) |
-| QGIS UI click-through: every dock action and every dialog (13 dialog types), not in a room / as member / as host; Create and Join filled in through the real dialogs; export to GeoJSON and GeoPackage and import back through the dialogs | `tests/plugin/qgis_ui_exercise.py http://127.0.0.1:8765` | **0 errors**, 3 consecutive runs. It also catches exceptions raised inside Qt slots |
-| QGIS plugin end-to-end suite, 2 plugin instances in one QGIS process against a live server over HTTP/WS | `tests/plugin/qgis_plugin_suite.py http://127.0.0.1:8765` | **24 / 24 passed**. Repeated runs: 9 consecutive 24/24 runs after the last fix |
+| Full pytest (backend unit, API integration, realtime, concurrency, performance + the three plugin wrappers) | `pytest -q` | **71 passed**, 0 failed (≈2 min) |
+| QGIS UI click-through: every dock action and every dialog (13 dialog types), not in a room / as member / as host; Create and Join filled in through the real dialogs; export to GeoJSON, Shapefile, Shapefile + GeoJSON and GeoPackage and import back through the dialogs; the *Use QGIS editing tools* toggle | `tests/plugin/qgis_ui_exercise.py http://127.0.0.1:8765` | **0 errors**. It also catches exceptions raised inside Qt slots |
+| QGIS plugin end-to-end suite, 2 plugin instances in one QGIS process against a live server over HTTP/WS | `tests/plugin/qgis_plugin_suite.py http://127.0.0.1:8765` | **25 / 25 passed** (1.0.2, including `test_native_qgis_editing_tools`). The 24 earlier scenarios had 9 consecutive clean runs |
 | Same plugin suite over **HTTPS/WSS** through Caddy, production compose stack | `COLLAB_TEST_EXTRA_CA=<caddy root> ... https://localhost` | **23 / 23 passed**. The 24th scenario, `test_edit_refused_when_lock_lost`, was added later and was only run over HTTP |
+| TLS and connection diagnostics: HTTPS/WSS server with a private CA; the live channel trusts exactly what QGIS trusts (also a CA added while QGIS runs), and *Test connection* checks and explains the live connection | `tests/plugin/qgis_tls_parity.py https://localhost:<port> <ca.crt>` (run by pytest) | **8 / 8 passed** |
 | Alembic migration | `alembic upgrade head`, `downgrade base`, `upgrade head` | OK |
 | Plugin package | `scripts/package_plugin.py`, then the ZIP extracted and loaded with `qgis.utils.loadPlugin/startPlugin/unloadPlugin` | OK (dock opens, unloads cleanly) |
 | Static check | `pyflakes backend qgis_plugin tests scripts` | Clean (one intentional `noqa` import in `migrations/env.py`) |
@@ -81,7 +82,8 @@ Measured latency, all on **loopback**, so internet latency comes on top:
 | §23 Collaborative-safe undo and redo (refuses to overwrite a teammate's newer change; blocked while a save is in flight) | Implemented and tested |
 | §24–26 Database schema, REST API, WebSocket protocol | Implemented. See [protocol.md](protocol.md) |
 | §27 Performance | Measured on loopback only (see above) |
-| §29 GeoJSON and GeoPackage import and export | Implemented and tested |
+| §29 GeoJSON and GeoPackage import and export | Implemented and tested. Shapefile export (alone or together with GeoJSON) added in 1.0.2 |
+| QGIS's own editing tools on the shared layer (added in 1.0.2 at the user's request) | Implemented. Tested headless through the layer editing API that the QGIS tools use (add, change geometry, `splitFeatures`, attribute change, delete, single and per-class layers, refusals). The tools themselves were not clicked on a real display |
 | §31 Security (scrypt with salt and pepper, hashed tokens, lockouts, rate limits, log redaction, TLS) | Implemented and tested |
 | §32 Docker Compose, HTTPS/WSS, backups | Implemented and tested on a local machine with an internal CA |
 | §33 Directory structure, §38 deliverables, docs | Delivered |
@@ -93,6 +95,7 @@ Measured latency, all on **loopback**, so internet latency comes on top:
   `LISTEN/NOTIFY`, which is not implemented.
 - **Polygons only.** Drawing creates single-part polygons. Multi-part polygons (for example from imports) are
   accepted by default; the host can turn this off in Room settings ("Allow multi-part polygons").
+- **QGIS editing tools show no live preview.** With the panel's own Draw and Edit tools teammates see the outline while it is drawn. With QGIS's tools they see each action when it is finished. QGIS-tool edits do not take a lock, so a near-simultaneous change to the same polygon by two people is decided by version: the second save is refused and put back.
 - **Offline mode is create-only.** Edits and deletes need a connection, which avoids unresolvable conflicts.
   Queued creations sync on reconnect, and any refusals are listed for review.
 - **No user accounts.** Access relies on the room key and the host token, as specified. Anyone who knows a
@@ -131,7 +134,7 @@ production:
 3. `docker compose up -d --build`, then confirm `https://<domain>/health/ready` returns OK.
 4. Copy backups off the server, for example by syncing `deployment/backups/` to other storage, and keep
    `backup_passphrase` somewhere safe outside the server.
-5. Install `dist/qgis_collab-1.0.1.zip` on each annotator's QGIS and set the server URL to
+5. Install `dist/qgis_collab-1.0.2.zip` on each annotator's QGIS and set the server URL to
    `https://<domain>`.
 6. Carry out a pilot session with real users to cover the items under "Not verified".
 

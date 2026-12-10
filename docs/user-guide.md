@@ -89,6 +89,39 @@ version stays in History either way.
 To change the **class or attributes** of an annotation, select it with the QGIS selection tool and press
 **Attributes…**.
 
+## Using QGIS's own editing tools
+
+Press **Use QGIS editing tools** in the panel, or click the pencil (*Toggle Editing*) on the shared annotation
+layer. The layer goes into normal QGIS edit mode and every QGIS editing tool works on it, from the
+*Digitizing*, *Advanced Digitizing* and *Shape Digitizing* toolbars:
+
+- **Add Polygon**, with snapping, tracing, and the Advanced Digitizing panel (lengths, angles, parallel and
+  perpendicular segments). Circles, rectangles and regular polygons work too.
+- The **Vertex tool**: move, add and delete vertices, also across several polygons at once.
+- **Reshape Features**, **Split Features** and **Split Parts**, **Merge Selected Features**.
+- **Add Ring**, **Fill Ring**, **Delete Ring**, **Add Part**, **Delete Part**.
+- **Move**, **Copy and Move**, **Rotate**, **Scale**, **Offset Curve**, **Simplify**.
+- **Delete Selected**, copy and paste, and the **attribute table**.
+
+How it works:
+
+- Each finished action is saved to the server for everyone straight away. For example: a polygon is finished,
+  a vertex is dropped, or a split is done. Teammates see the result when you finish the action, not while you
+  draw. The panel's own **Draw** and **Edit** tools still show live previews.
+- New polygons get the class chosen in the panel. With *One layer per class*, they get the class of the layer
+  you draw on. Polygons from a split keep the class of the original. To reclassify, change `class_id` in the
+  attribute table or form: it is a drop-down of the room's classes. The other bookkeeping fields are
+  read-only.
+- If a change cannot be saved, the polygon goes back to the saved version and the panel says why. For
+  example: a teammate is editing that polygon with the panel's **Edit** tool, changed it a moment before you,
+  or the shape is invalid (self-intersecting, or overlapping where the host forbids overlaps).
+- Use the panel's **Undo**/**Redo**. QGIS's own undo history is cleared each time a change is saved.
+- There is nothing to "Save layer edits": saving is automatic. Turn editing off with the same button or the
+  pencil.
+- If two people change the *same* polygon with QGIS tools at nearly the same moment, the second save is
+  refused, the polygon shows the first person's version, and the second person repeats the edit. Every
+  version stays in History.
+
 ## Deleting
 
 Press **Delete** and click an annotation, or select several with the QGIS selection tool and press
@@ -128,8 +161,12 @@ reference with **Set as the room's reference image**.
 
 ## Export and import
 
-- **Export…** writes GeoJSON or GeoPackage in the room CRS or WGS 84, for all annotations, the selected ones,
-  or the visible extent, filtered by class.
+- **Export…** writes **GeoJSON**, **ESRI Shapefile**, **Shapefile + GeoJSON** (both files with the same name, in
+  one step) or **GeoPackage**. Output can be in the room CRS or WGS 84. You can export all annotations, the
+  selected ones, or the visible extent, filtered by class. Shapefile limits apply to your own attributes:
+  names over 10 characters are shortened, and text over 254 characters is cut. The standard fields (`id`,
+  `class_id`, `class_name`, `version`, `created_by`, …) fit as they are. The `.prj` file records the coordinate
+  system.
 - **Import…** reads polygons from a loaded layer or a file. You confirm the source coordinate system, then map
   features to classes: everything into one class, or by an attribute with a value-to-class table. Choose
   whether to copy attributes and skip duplicates and invalid polygons. **Preview** shows what would be

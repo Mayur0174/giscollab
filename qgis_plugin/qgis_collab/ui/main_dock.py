@@ -1,6 +1,7 @@
 """Main dock panel: home page (create/join) and the room workspace."""
 from __future__ import annotations
 
+import html
 import os
 import time
 from typing import Optional
@@ -41,7 +42,7 @@ from .common import (
     status_label,
 )
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 TAGLINE = "One Map. One Team. Real-Time Collaboration."
 SUBTITLE = "Collaborate on geospatial annotations in real time."
 RIGHT_DOCK = qt_enum(Qt, "DockWidgetArea.RightDockWidgetArea", "RightDockWidgetArea")
@@ -74,6 +75,7 @@ class MainDock(QDockWidget):
         c.stateChanged.connect(self._on_state)
         c.roomEntered.connect(self._on_room_entered)
         c.roomLeft.connect(self._on_room_left)
+        c.nativeEditingChanged.connect(self._on_native_editing)
         c.roomUpdated.connect(self._refresh_room)
         c.toolChanged.connect(self._on_tool)
         c.message.connect(self.show_message)
@@ -209,9 +211,17 @@ class MainDock(QDockWidget):
         self.attr_btn.clicked.connect(self.open_attributes)
         for i, b in enumerate((self.undo_btn, self.redo_btn, self.del_sel_btn, self.attr_btn)):
             tl.addWidget(b, 2, i)
+        self.qgis_tools_btn = QPushButton("Use QGIS editing tools")
+        self.qgis_tools_btn.setCheckable(True)
+        self.qgis_tools_btn.setToolTip(
+            "Turns on edit mode for the shared layer so every QGIS digitizing tool works on it: Add Polygon "
+            "(with snapping and tracing), Vertex tool, Reshape, Split, Merge, rings, parts, Move, Rotate, "
+            "Simplify, the attribute table... Each finished edit is saved for everyone.")
+        self.qgis_tools_btn.clicked.connect(self._toggle_qgis_tools)
+        tl.addWidget(self.qgis_tools_btn, 3, 0, 1, 4)
         self.tool_hint = QLabel("")
         self.tool_hint.setWordWrap(True)
-        tl.addWidget(self.tool_hint, 3, 0, 1, 4)
+        tl.addWidget(self.tool_hint, 4, 0, 1, 4)
         lay.addWidget(tbox)
 
         # view toggles
@@ -296,10 +306,13 @@ class MainDock(QDockWidget):
 
     def _on_state(self, state: str, detail: str) -> None:
         color = STATE_COLORS.get(state, "#333")
-        extra = f" ({detail})" if detail else ""
+        extra = f" ({html.escape(detail)})" if detail else ""
         pend = len(self.controller.pending_ops()) if self.controller.in_room else 0
         pend_txt = f" – {pend} change(s) waiting to sync" if pend else ""
         self.state_label.setText(f'<span style="color:{color}">● {state}{extra}</span>{pend_txt}')
+        self.state_label.setToolTip("If this stays on Reconnecting, use Server settings → Test connection on the "
+                                    "home page: it checks the live (WebSocket) connection too." if state ==
+                                    "Reconnecting" else "")
         self._update_buttons()
 
     def _on_room_entered(self) -> None:
@@ -316,6 +329,7 @@ class MainDock(QDockWidget):
 
     def _on_room_left(self, reason: str, message: str) -> None:
         self._activity_timer.stop()
+        self._on_native_editing(False)
         self.stack.setCurrentIndex(0)
         self._refresh_server_label()
         texts = {"closed": "The room was closed by the host.", "removed": "You were removed from the room.",
@@ -391,6 +405,31 @@ class MainDock(QDockWidget):
         name = self.controller.room.class_name(ann.class_id)
         if confirm(self, "Delete annotation", f"Delete this '{name}' annotation? It can be restored from History."):
             self.controller.delete_features([fid])
+
+    QGIS_TOOLS_HINT = ("QGIS editing tools are on for the shared layer (Digitizing and Advanced Digitizing "
+                       "toolbars). Every finished edit is saved for everyone; new polygons get the class chosen "
+                       "above. Use the plugin's Undo button: QGIS's own undo history is cleared at each save.")
+
+    def _toggle_qgis_tools(self, on: bool) -> None:
+        if not self._need_room():
+            self.qgis_tools_btn.setChecked(False)
+            return
+        if on:
+            if not self.controller.room.classes:
+                self.show_message("Create an annotation class first (Classes…).", "warning")
+            self.controller.start_native_editing()
+        else:
+            self.controller.stop_native_editing()
+        self._on_native_editing(self.controller.native_editing())
+
+    def _on_native_editing(self, on: bool) -> None:
+        self.qgis_tools_btn.blockSignals(True)
+        self.qgis_tools_btn.setChecked(on)
+        self.qgis_tools_btn.blockSignals(False)
+        if on:
+            self.tool_hint.setText(self.QGIS_TOOLS_HINT)
+        elif self.tool_hint.text() == self.QGIS_TOOLS_HINT:
+            self.tool_hint.setText("")
 
     def _update_buttons(self) -> None:
         c = self.controller

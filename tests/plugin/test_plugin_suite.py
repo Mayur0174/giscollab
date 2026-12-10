@@ -64,3 +64,47 @@ def test_qgis_ui_click_through(server):
     out = proc.stdout + "\n" + proc.stderr
     assert proc.returncode == 0, f"UI click-through reported errors or crashed (exit {proc.returncode}):\n{out[-8000:]}"
     assert '"errors": 0' in proc.stdout, out[-8000:]
+
+
+TLS_PARITY = Path(__file__).with_name("qgis_tls_parity.py")
+
+
+def _make_test_ca(folder: Path):
+    """A private CA and a server certificate for localhost (test-only, never trusted system-wide)."""
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip("openssl not available")
+
+    def run(*args):
+        subprocess.run([openssl, *args], check=True, capture_output=True, cwd=str(folder))
+
+    (folder / "ext.cnf").write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n"
+                                    "keyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n")
+    run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.crt", "-days", "2",
+        "-subj", "/CN=QGIS Collab test CA")
+    run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "srv.key", "-out", "srv.csr", "-subj", "/CN=localhost")
+    run("x509", "-req", "-in", "srv.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-out", "srv.crt",
+        "-days", "2", "-extfile", "ext.cnf")
+    return folder / "srv.crt", folder / "srv.key", folder / "ca.crt"
+
+
+def test_qgis_tls_and_connection_diagnostics(migrated_db, tmp_path):
+    """HTTPS + WSS with a private CA: the live channel trusts exactly what QGIS trusts, and Test connection
+    checks (and explains) the live connection."""
+    from conftest import ServerProcess
+
+    py = _qgis_python()
+    if py is None:
+        pytest.skip("No Python interpreter with QGIS bindings found (set QGIS_PYTHON)")
+    crt, key, ca = _make_test_ca(tmp_path)
+    srv = ServerProcess(tls=(str(crt), str(key), str(ca)))
+    srv.start()
+    try:
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        proc = subprocess.run([py, str(TLS_PARITY), srv.url, str(ca)], capture_output=True, text=True,
+                              timeout=300, env=env)
+    finally:
+        srv.stop()
+    out = proc.stdout + "\n" + proc.stderr
+    assert proc.returncode == 0, out[-6000:]
+    assert '"failed": 0' in proc.stdout, out[-6000:]

@@ -15,6 +15,7 @@ from .models.room import Room
 from .services.api_client import ApiClient, ApiResult
 from .services.layer_manager import LayerManager
 from .services.lock_manager import LockManager
+from .services.native_editing import NativeEditSync
 from .services.recovery_manager import STATUS_FAILED, STATUS_PENDING, STATUS_REJECTED, RecoveryManager
 from .services.session_manager import SessionManager
 from .services.sync_manager import SyncManager
@@ -40,6 +41,7 @@ class CollabController(QObject):
     roomLeft = pyqtSignal(str, str)           # reason, message
     roomUpdated = pyqtSignal()
     toolChanged = pyqtSignal(str)
+    nativeEditingChanged = pyqtSignal(bool)   # QGIS edit mode on the shared layer
     message = pyqtSignal(str, str)            # text, level
     activeClassChanged = pyqtSignal(str)
     draftFound = pyqtSignal(object)           # draft dict
@@ -68,6 +70,7 @@ class CollabController(QObject):
         self.draw_tool: Optional[DrawingTool] = None
         self.edit_tool: Optional[EditingTool] = None
         self.pick_tool: Optional[PickTool] = None
+        self.native: Optional[NativeEditSync] = None
         self.tool = TOOL_NONE
         self.active_class_id: Optional[str] = None
         self.share_cursor = True
@@ -190,6 +193,9 @@ class CollabController(QObject):
         self.api.token = session["token"]
         mode = self.settings.layer_mode_override(room.room_code) or room.settings.get("layer_mode", "single")
         self.layers.setup(room, mode)
+        self.native = NativeEditSync(self.layers, self.sync, lambda: self.active_class_id, self)
+        self.native.message.connect(self.message)
+        self.native.editingChanged.connect(self.nativeEditingChanged)
         self.bridge = CrsBridge(crs_from_authid(room.project_crs), self.project)
         self.bridge.set_canvas_crs(self.canvas.mapSettings().destinationCrs())
         self.previews = RemotePreviewManager(self.canvas, self.bridge.canonical, self._color_for, self)
@@ -255,6 +261,11 @@ class CollabController(QObject):
         self.draw_tool = self.edit_tool = self.pick_tool = None
         self.previews = self.cursors = self.highlighter = None
         self._restore_snapping()
+        if self.native is not None:
+            self.native.flush()
+            self.native.shutdown()
+            self.native.deleteLater()
+            self.native = None
         self.layers.teardown()
         self.room = None
         self.api.token = None
@@ -586,6 +597,28 @@ class CollabController(QObject):
     def redo(self) -> None:
         self.sync.redo()
 
+    # ================================================ QGIS editing tools
+    def native_editing(self) -> bool:
+        return self.native is not None and self.native.editing()
+
+    def start_native_editing(self) -> bool:
+        """Put the shared layer in QGIS edit mode so every QGIS digitizing tool can be used on it."""
+        if self.native is None:
+            return False
+        self.set_tool(TOOL_NONE)
+        layer = self.native.start_editing(self.iface)
+        if layer is None:
+            return False
+        try:
+            self.iface.actionVertexTool().trigger()
+        except Exception:
+            pass
+        return True
+
+    def stop_native_editing(self) -> None:
+        if self.native is not None:
+            self.native.stop_editing()
+
     # ===================================================== sync callbacks
     def _on_snapshot(self) -> None:
         self.layers.rebuild(list(self.sync.features.values()))
@@ -664,7 +697,7 @@ class CollabController(QObject):
         self.leave_room(notify_server=False, reason=reason, message=message)
 
     def _on_op_rejected(self, op, res: ApiResult) -> None:
-        if op.op_id in self._interactive_ops:
+        if op.op_id in self._interactive_ops or (self.native is not None and self.native.owns(op.op_id)):
             return  # reported by the editor itself
         self.message.emit(f"A change was refused by the server: {res.user_message()} "
                           "Review it in 'Unsynchronised changes'.", "warning")

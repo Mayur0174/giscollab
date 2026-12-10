@@ -265,6 +265,8 @@ def main() -> int:
             ("_on_tool", ("draw",)), ("_on_tool", ("edit",)), ("_on_tool", ("delete",)), ("_on_tool", ("none",)),
             ("_on_state", ("connected", "")), ("_on_state", ("reconnecting", "attempt 2")),
             ("show_message", ("hello", "success")),
+            ("_toggle_qgis_tools", (True,)), ("_toggle_qgis_tools", (False,)),
+            ("_on_native_editing", (True,)), ("_on_native_editing", (False,)),
         ]
         for name, args in calls:
             CONTEXT["where"] = f"host dock.{name}{tuple(type(a).__name__ for a in args)}"
@@ -332,14 +334,14 @@ def _seed(host, dx=0.0):
 
 
 def _export_import(host):
-    from qgis_collab.ui.export_dialog import ExportDialog
+    from qgis_collab.ui.export_dialog import EXTENSIONS, ExportDialog
     from qgis_collab.ui.import_dialog import ImportDialog
 
-    for fmt in ("geojson", "gpkg"):
+    for fmt in ("geojson", "gpkg", "shp", "shp+geojson"):
         CONTEXT["where"] = f"ExportDialog ({fmt})"
         dlg = ExportDialog(host)
         dlg.fmt.setCurrentIndex(dlg.fmt.findData(fmt))
-        path = os.path.join(TMP, f"export.{fmt}")
+        path = os.path.join(TMP, f"export_{fmt.replace('+', '_')}{EXTENSIONS[fmt]}")
         dlg.file.setFilePath(path)
         dlg.export()
         try:
@@ -347,6 +349,8 @@ def _export_import(host):
                        dlg.status.text(), 15, "export")
             if "Exported " not in dlg.status.text() or not os.path.exists(path):
                 record("export", f"{fmt}: {dlg.status.text()}")
+            if fmt == "shp+geojson" and not os.path.exists(path[:-4] + ".geojson"):
+                record("export", f"{fmt}: GeoJSON copy missing")
         except AssertionError as exc:
             record("export", str(exc))
         dlg.deleteLater()

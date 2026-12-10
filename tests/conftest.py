@@ -65,14 +65,17 @@ def server_env(extra=None):
 
 
 class ServerProcess:
-    def __init__(self, env_extra=None):
+    def __init__(self, env_extra=None, tls=None):
         self.port = _free_port()
         self.env_extra = env_extra or {}
+        self.tls = tls  # optional (certfile, keyfile, cafile): serve HTTPS/WSS on https://localhost
         self.proc = None
         self.log_path = Path(os.environ.get("COLLAB_TEST_LOG_DIR", "/tmp")) / f"collab-test-server-{self.port}.log"
 
     @property
     def url(self) -> str:
+        if self.tls:
+            return f"https://localhost:{self.port}"
         return f"http://127.0.0.1:{self.port}"
 
     def start(self) -> None:
@@ -85,7 +88,7 @@ class ServerProcess:
                 "--host", "127.0.0.1", "--port", str(self.port),
                 "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1",
                 "--ws-max-size", "262144",
-            ],
+            ] + (["--ssl-certfile", self.tls[0], "--ssl-keyfile", self.tls[1]] if self.tls else []),
             cwd=str(BACKEND),
             env=server_env(self.env_extra),
             stdout=log,
@@ -96,7 +99,8 @@ class ServerProcess:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"server exited early; see {self.log_path}")
             try:
-                if httpx.get(self.url + "/health/ready", timeout=1).status_code == 200:
+                verify = self.tls[2] if self.tls else True
+                if httpx.get(self.url + "/health/ready", timeout=1, verify=verify).status_code == 200:
                     return
             except Exception:
                 pass

@@ -94,6 +94,8 @@ class SyncManager(QObject):
         self._authenticated = False
         self._active = False
         self._attempt = 0
+        self._last_error = ""
+        self._attempt_error = False
         self._last_rx = time.monotonic()
         self._state = STATE_DISCONNECTED
         self._detail = ""
@@ -140,7 +142,10 @@ class SyncManager(QObject):
             if self._attempt == 0 and not self.snapshot_loaded:
                 self._set_state(STATE_CONNECTING)
             elif self._reconnect_timer.isActive() or self._transport is not None:
-                self._set_state(STATE_RECONNECTING, f"attempt {self._attempt}" if self._attempt else "")
+                detail = f"attempt {self._attempt}" if self._attempt else ""
+                if self._last_error:
+                    detail = f"{detail} – {self._last_error}" if detail else self._last_error
+                self._set_state(STATE_RECONNECTING, detail)
             else:
                 self._set_state(STATE_DISCONNECTED)
             return
@@ -277,12 +282,13 @@ class SyncManager(QObject):
         if not self._active or self.room is None:
             return
         self._drop_transport()
+        self._attempt_error = False
         t = create_transport(self)
         self._transport = t
         t.connected.connect(lambda tr=t: self._on_ws_connected(tr))
         t.textReceived.connect(lambda text, tr=t: self._on_ws_text(tr, text))
         t.disconnected.connect(lambda code, reason, tr=t: self._on_ws_disconnected(tr, code, reason))
-        t.errorOccurred.connect(lambda msg: log.warning(f"WebSocket: {msg}"))
+        t.errorOccurred.connect(lambda msg, tr=t: self._on_ws_error(tr, msg))
         url = http_to_ws(self.server_url) + f"/ws/v1/rooms/{self.room.room_code}"
         self._update_status()
         try:
@@ -290,6 +296,18 @@ class SyncManager(QObject):
         except Exception as exc:
             log.error(f"Cannot open WebSocket: {exc!r}")
             self._schedule_reconnect()
+
+    def _on_ws_error(self, t: BaseTransport, msg: str) -> None:
+        log.warning(f"WebSocket: {msg}")
+        if t is self._transport and msg:
+            self._last_error = msg
+            self._attempt_error = True
+            self._update_status()
+
+    @property
+    def last_error(self) -> str:
+        """Why the live connection last failed (shown next to "Reconnecting")."""
+        return self._last_error
 
     def _on_ws_connected(self, t: BaseTransport) -> None:
         if t is not self._transport:
@@ -323,6 +341,9 @@ class SyncManager(QObject):
                 msg = reason or "Your session has ended."
             self._end_session(reason_code, msg)
             return
+        if not was_connected and not self._attempt_error:
+            self._last_error = (f"the server closed the connection (code {code}{': ' + reason if reason else ''})"
+                                if code not in (1005, 1006) else "the connection was closed before it was ready")
         if was_connected:
             self.notification.emit("Connection lost. Reconnecting…", "warning")
             for pid in list(self.participants):
@@ -392,6 +413,7 @@ class SyncManager(QObject):
     def _on_welcome(self, data: Dict[str, Any]) -> None:
         self._authenticated = True
         self._attempt = 0
+        self._last_error = ""
         self._heartbeat.start()
         reconnecting = self.snapshot_loaded and self.revision > 0
         if self.room:

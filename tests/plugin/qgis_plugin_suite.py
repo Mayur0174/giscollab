@@ -531,6 +531,141 @@ def test_class_management():
     assert b.layers.mode == "single"
 
 
+def _local_geometry(ctrl, fid):
+    from qgis.core import QgsFeatureRequest
+
+    key, qfid = ctrl.layers.local_ref(fid)
+    layer = ctrl.layers.layers[key]
+    return layer, qfid, next(layer.getFeatures(QgsFeatureRequest(qfid))).geometry()
+
+
+def _layer_matches_model(ctrl):
+    live = [f for f in ctrl.sync.features.values() if not f.deleted_at]
+    return sum(lyr.featureCount() for lyr in ctrl.layers.all_layers()) == len(live)
+
+
+def test_native_qgis_editing_tools():
+    """QGIS's own editing tools on the shared layer: add, reshape, split, attribute change, delete and the
+    refusals (teammate's lock, invalid shape) all reach the server and the other client."""
+    from qgis.core import QgsFeature, QgsGeometry
+
+    a, b = S.a, S.b
+    gx, gy = X0 + 5000, Y0
+    assert a.start_native_editing()
+    layer = a.layers.all_layers()[0]
+    assert layer.isEditable() and a.native_editing()
+    # 1. Add Polygon tool: a new feature in the edit buffer
+    before = set(b.sync.features)
+    S.messages["a"].clear()
+    layer.beginEditCommand("Add feature")
+    f = QgsFeature(layer.fields())
+    f.setGeometry(geojson_to_geometry(poly(gx, gy, 100)))
+    assert layer.addFeature(f)
+    layer.endEditCommand()
+    wait_until(lambda: len(set(b.sync.features) - before) == 1, what="B receives the QGIS-drawn polygon")
+    (fid,) = set(b.sync.features) - before
+    assert b.sync.features[fid].class_id == a.active_class_id
+    wait_until(lambda: _layer_matches_model(a), what="A's layer holds one copy of each annotation")
+    assert layer.isEditable(), "edit mode stays on"
+    # 2. Reshape / vertex tool: the geometry of an existing feature changes
+    _l, qfid, _g = _local_geometry(a, fid)
+    layer.beginEditCommand("Reshape")
+    assert layer.changeGeometry(qfid, geojson_to_geometry(poly(gx, gy, 200)))
+    layer.endEditCommand()
+    wait_until(lambda: b.sync.features[fid].version == 2, what="B receives the reshape")
+    assert abs(b.sync.features[fid].geometry["coordinates"][0][2][0] - (gx + 200)) < 0.01
+    # 3. Split Features tool: one feature becomes two; both keep the class
+    n = len(b.sync.features)
+    from qgis.core import QgsPointXY as P
+
+    layer.selectByIds([qfid])
+    layer.beginEditCommand("Split")
+    res = layer.splitFeatures([P(gx + 100, gy - 50), P(gx + 100, gy + 250)], False)
+    layer.endEditCommand()
+    layer.removeSelection()
+    assert int(res) == 0, f"split result {res}"
+    wait_until(lambda: len(b.sync.features) == n + 1 and b.sync.features[fid].version == 3,
+               what="B receives both halves")
+    halves = [x for x in b.sync.features.values() if x.id == fid or x.id not in before | {fid}]
+    assert len(halves) == 2 and all(h.class_id == a.active_class_id for h in halves), halves
+    areas = sorted(geojson_to_geometry(h.geometry).area() for h in halves)
+    assert abs(areas[0] - 20000) < 1 and abs(areas[1] - 20000) < 1, areas
+    wait_until(lambda: _layer_matches_model(a), what="A's layer consistent after split")
+    other = next(h.id for h in halves if h.id != fid)
+    # 4. Attribute table / form: change the class
+    road = next(c.id for c in a.room.sorted_classes() if c.id != a.active_class_id)
+    _l, qfid, _g = _local_geometry(a, other)
+    layer.changeAttributeValue(qfid, layer.fields().indexOf("class_id"), road)
+    wait_until(lambda: b.sync.features[other].class_id == road, what="B receives the class change")
+    # 5. Plugin Undo works for QGIS-tool edits
+    wait_until(a.sync.can_undo, what="undo available")
+    a.undo()
+    wait_until(lambda: b.sync.features[other].class_id == a.active_class_id, what="undo reaches B")
+    # 6. A teammate is editing the polygon with the plugin's Edit tool: the QGIS edit is put back
+    res = call(b.locks.acquire, fid)
+    assert res.ok, res.message
+    wait_until(lambda: a.sync.remote_locks.get(fid) == b.room.participant_id, what="A sees B's lock")
+    _l, qfid, g_before = _local_geometry(a, fid)
+    S.messages["a"].clear()
+    layer.changeGeometry(qfid, geojson_to_geometry(poly(gx, gy, 300)))
+    wait_until(lambda: any("Bob is editing" in t for _l2, t in S.messages["a"]), what="lock refusal shown")
+    pump(0.2)
+    assert _local_geometry(a, fid)[2].equals(g_before), "A's layer shows the server version again"
+    assert b.sync.features[fid].version == 3
+    call(b.locks.release, fid)
+    wait_until(lambda: fid not in a.sync.remote_locks, what="lock released")
+    # 7. The server refuses an invalid shape (self-intersection): reverted, explained, not left queued
+    _l, qfid, g_before = _local_geometry(a, fid)
+    S.messages["a"].clear()
+    bowtie = {"type": "Polygon", "coordinates": [[[gx, gy], [gx + 100, gy + 200], [gx + 100, gy],
+                                                  [gx, gy + 200], [gx, gy]]]}
+    layer.changeGeometry(qfid, geojson_to_geometry(bowtie))
+    wait_until(lambda: any("was not saved" in t for _l2, t in S.messages["a"]), what="invalid shape refused")
+    pump(0.2)
+    assert _local_geometry(a, fid)[2].equals(g_before)
+    assert not a.pending_ops(), [op.status for op in a.pending_ops()]
+    assert not any("Unsynchronised" in t for _l2, t in S.messages["a"]), S.messages["a"]
+    # 8. Delete Selected
+    _l, qfid, _g = _local_geometry(a, other)
+    layer.beginEditCommand("Delete")
+    assert layer.deleteFeature(qfid)
+    layer.endEditCommand()
+    wait_until(lambda: other not in b.sync.features, what="B sees the deletion")
+    wait_until(lambda: _layer_matches_model(a), what="A consistent after delete")
+    # 9. Remote changes still arrive while A is in edit mode
+    res = call(b.sync.update_feature, fid, b.sync.features[fid].version, poly(gx, gy, 150))
+    assert res.ok, res.message
+    wait_until(lambda: abs(_local_geometry(a, fid)[2].boundingBox().xMaximum() - (gx + 150)) < 0.01,
+               what="A's editable layer shows B's change")
+    assert layer.isEditable()
+    a.stop_native_editing()
+    assert not layer.isEditable() and not a.native_editing()
+    assert not a.pending_ops()
+    assert b.layers.feature_count() == len([x for x in b.sync.features.values() if not x.deleted_at])
+    # 10. One layer per class: a polygon added to the "Road" layer becomes a Road
+    a.set_layer_mode_override("per_class")
+    wait_until(lambda: road in a.layers.layers, what="per-class layers")
+    assert a.start_native_editing()
+    road_layer = a.layers.layers[road]
+    road_layer.startEditing()
+    before = set(b.sync.features)
+    f = QgsFeature(road_layer.fields())
+    f.setGeometry(QgsGeometry(geojson_to_geometry(poly(gx + 1000, gy, 80))))
+    road_layer.beginEditCommand("Add feature")
+    assert road_layer.addFeature(f)
+    road_layer.endEditCommand()
+    wait_until(lambda: len(set(b.sync.features) - before) == 1, what="B receives the Road polygon")
+    (rid,) = set(b.sync.features) - before
+    assert b.sync.features[rid].class_id == road
+    wait_until(lambda: _layer_matches_model(a), what="per-class layers consistent")
+    a.stop_native_editing()
+    a.set_layer_mode_override("")
+    # tidy up: remove the polygons used here
+    for x in (fid, rid):
+        call(a.sync.delete_feature, x, a.sync.features[x].version)
+    wait_until(lambda: fid not in b.sync.features and rid not in b.sync.features, what="cleanup")
+
+
 def test_export_geojson_and_gpkg():
     from qgis_collab.ui.export_dialog import write_gpkg
 
@@ -545,6 +680,18 @@ def test_export_geojson_and_gpkg():
     assert write_gpkg(fc, out, "collab") is None
     lyr = QgsVectorLayer(out, "check", "ogr")
     assert lyr.isValid() and lyr.featureCount() == len(fc["features"])
+    # Shapefile (and the "Shapefile + GeoJSON" pair uses the same writer)
+    from qgis_collab.ui.export_dialog import write_shapefile
+
+    shp = os.path.join(tempfile.mkdtemp(), "annotations.shp")
+    assert write_shapefile(fc, shp) is None
+    for ext in (".shp", ".shx", ".dbf", ".prj"):
+        assert os.path.exists(shp[:-4] + ext), ext
+    lyr = QgsVectorLayer(shp, "shp", "ogr")
+    assert lyr.isValid() and lyr.featureCount() == len(fc["features"])
+    names = [f.name() for f in lyr.fields()]
+    assert "class_name" in names and "class_id" in names, names
+    assert lyr.crs().authid() == "EPSG:4326", lyr.crs().authid()
 
 
 def test_import_dry_run_and_real():
@@ -659,6 +806,7 @@ TESTS = [
     test_reconnect_catches_up_missed_events,
     test_host_settings_propagate,
     test_class_management,
+    test_native_qgis_editing_tools,
     test_export_geojson_and_gpkg,
     test_import_dry_run_and_real,
     test_history_and_restore,

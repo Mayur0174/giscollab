@@ -64,15 +64,46 @@ class ServerSettingsDialog(QDialog):
         self.test_btn.setEnabled(False)
 
         def done(res) -> None:
-            self.test_btn.setEnabled(True)
             if res.ok and isinstance(res.data, dict):
                 d = res.data
-                set_status(self.status, f"Connected to {d.get('name', 'server')} version {d.get('version', '?')} "
-                                        f"(protocol {d.get('protocol_version', '?')}).", "success")
+                head = (f"Server: {d.get('name', 'server')} version {d.get('version', '?')} "
+                        f"(protocol {d.get('protocol_version', '?')}).")
+                set_status(self.status, head + " Checking the live connection…")
+                self._test_live(url, head)
             else:
+                self.test_btn.setEnabled(True)
                 set_status(self.status, res.user_message(), "warning")
 
         self.controller.test_connection(url, done)
+
+    def _test_live(self, url: str, head: str) -> None:
+        """Open the WebSocket channel (without joining a room) to check TLS, proxies and upgrade support."""
+        from ..services.websocket_client import create_transport, http_to_ws
+
+        t = create_transport(self)
+        state = {"done": False, "error": ""}
+
+        def finish(ok: bool, msg: str) -> None:
+            if state["done"]:
+                return
+            state["done"] = True
+            self.test_btn.setEnabled(True)
+            if ok:
+                set_status(self.status, head + " Live connection: OK.", "success")
+            else:
+                set_status(self.status, head + f" Live connection FAILED: {msg}. Annotations cannot sync in real "
+                                               "time; see Troubleshooting in the user guide.", "warning")
+            t.abort()
+            t.deleteLater()
+
+        t.connected.connect(lambda: finish(True, ""))
+        t.errorOccurred.connect(lambda msg: state.__setitem__("error", msg))
+        t.disconnected.connect(lambda code, reason: finish(False, state["error"] or reason or
+                                                           f"closed with code {code}"))
+        try:
+            t.open(http_to_ws(url) + "/ws/v1/rooms/00000")
+        except Exception as exc:
+            finish(False, str(exc))
 
     def save(self) -> None:
         url = self._checked_url()
