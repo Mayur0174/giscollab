@@ -62,6 +62,7 @@ go to *Server settings* and enter `https://<your domain>`. Then use *Create Room
 - [Installation](docs/installation.md)
 - [Deployment & administration](docs/deployment.md) (HTTPS, backups/restore, monitoring, updates, host recovery)
 - [User guide](docs/user-guide.md)
+- [Free self-hosting guide (PDF)](docs/self-hosting-guide.pdf)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Protocol & API reference](docs/protocol.md)
 - [Implementation status & test report](docs/implementation-status.md)
