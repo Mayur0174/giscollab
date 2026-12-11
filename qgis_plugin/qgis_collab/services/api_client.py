@@ -17,6 +17,7 @@ from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
 
 from ..utils import logging as log
 from ..utils.compat import qt_enum
+from .websocket_client import remember_accepted_certificate
 
 USER_AGENT = "QGIS-Collab-Plugin/1.0"
 
@@ -142,6 +143,10 @@ class ApiClient(QObject):
         def on_finished():
             timer.stop()
             self._pending.pop(key, None)
+            u = reply.url()
+            if u.scheme() == "https" and reply.attribute(_StatusAttr) is not None:
+                # QGIS accepted this server's certificate (an HTTP response came back): the WebSocket may too.
+                remember_accepted_certificate(u.host(), u.port(443), reply.sslConfiguration().peerCertificate())
             result = self._parse(reply, state["timed_out"], raw)
             reply.deleteLater()
             timer.deleteLater()

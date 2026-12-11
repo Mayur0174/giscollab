@@ -19,7 +19,7 @@ been run, so please treat those items as open until you have checked them in you
 | QGIS UI click-through: every dock action and every dialog (13 dialog types), not in a room / as member / as host; Create and Join filled in through the real dialogs; export to GeoJSON, Shapefile, Shapefile + GeoJSON and GeoPackage and import back through the dialogs; the *Use QGIS editing tools* toggle | `tests/plugin/qgis_ui_exercise.py http://127.0.0.1:8765` | **0 errors**. It also catches exceptions raised inside Qt slots |
 | QGIS plugin end-to-end suite, 2 plugin instances in one QGIS process against a live server over HTTP/WS | `tests/plugin/qgis_plugin_suite.py http://127.0.0.1:8765` | **25 / 25 passed** (1.0.2, including `test_native_qgis_editing_tools`). The 24 earlier scenarios had 9 consecutive clean runs |
 | Same plugin suite over **HTTPS/WSS** through Caddy, production compose stack | `COLLAB_TEST_EXTRA_CA=<caddy root> ... https://localhost` | **23 / 23 passed**. The 24th scenario, `test_edit_refused_when_lock_lost`, was added later and was only run over HTTP |
-| TLS and connection diagnostics: HTTPS/WSS server with a private CA; the live channel trusts exactly what QGIS trusts (also a CA added while QGIS runs), and *Test connection* checks and explains the live connection | `tests/plugin/qgis_tls_parity.py https://localhost:<port> <ca.crt>` (run by pytest) | **8 / 8 passed** |
+| TLS and connection diagnostics: HTTPS/WSS with a private CA and with a self-signed certificate. The live channel trusts exactly what QGIS trusts: a CA added while QGIS runs, or a self-signed certificate QGIS accepted, and not a different certificate for the same server. *Test connection* checks and explains the live connection | `tests/plugin/qgis_tls_parity.py` (run by pytest with both servers) | **13 / 13 passed** |
 | Alembic migration | `alembic upgrade head`, `downgrade base`, `upgrade head` | OK |
 | Plugin package | `scripts/package_plugin.py`, then the ZIP extracted and loaded with `qgis.utils.loadPlugin/startPlugin/unloadPlugin` | OK (dock opens, unloads cleanly) |
 | Static check | `pyflakes backend qgis_plugin tests scripts` | Clean (one intentional `noqa` import in `migrations/env.py`) |
@@ -134,7 +134,7 @@ production:
 3. `docker compose up -d --build`, then confirm `https://<domain>/health/ready` returns OK.
 4. Copy backups off the server, for example by syncing `deployment/backups/` to other storage, and keep
    `backup_passphrase` somewhere safe outside the server.
-5. Install `dist/qgis_collab-1.0.2.zip` on each annotator's QGIS and set the server URL to
+5. Install `dist/qgis_collab-1.0.3.zip` on each annotator's QGIS and set the server URL to
    `https://<domain>`.
 6. Carry out a pilot session with real users to cover the items under "Not verified".
 

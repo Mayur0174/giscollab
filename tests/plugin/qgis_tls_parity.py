@@ -24,17 +24,20 @@ import sys
 import tempfile
 import threading
 import uuid
+from urllib.parse import urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from qgis_plugin_suite import APP, IsolatedSettings, call, make_iface, wait_until  # noqa: E402
 
 from qgis.core import QgsApplication  # noqa: E402
-from qgis.PyQt.QtNetwork import QSslCertificate  # noqa: E402
+from qgis.PyQt.QtNetwork import QSslCertificate, QSslSocket  # noqa: E402
 
 from qgis_collab.controller import CollabController  # noqa: E402
 from qgis_collab.services.websocket_client import create_transport, http_to_ws  # noqa: E402
 
 SERVER, CA = sys.argv[1], sys.argv[2]
+SELF_SIGNED = sys.argv[3] if len(sys.argv) > 3 else ""  # optional: a server with a self-signed certificate
+SELF_SIGNED_CERT = sys.argv[4] if len(sys.argv) > 4 else ""
 RESULTS = []
 
 
@@ -153,6 +156,36 @@ def main():
     txt = dlg.status.text()
     check("Test connection explains a refused upgrade", "Live connection FAILED" in txt and "404" in txt, txt)
     srv.shutdown()
+
+    # 4. A self-signed certificate: the live channel accepts it once QGIS has accepted it, and only that one.
+    if SELF_SIGNED:
+        from qgis.core import QgsAuthConfigSslServer
+        from qgis.PyQt.QtNetwork import QSslError
+
+        from qgis_collab.services.websocket_client import accepted_by_qgis
+
+        ok, err = ws_probe(SELF_SIGNED)
+        check("self-signed: live channel refused before QGIS accepts it", not ok and "certificate" in err.lower(),
+              err)
+        res = call(c.test_connection, SELF_SIGNED)
+        check("self-signed: REST refused before QGIS accepts it", not res.ok, res.message)
+        # What QGIS stores when the user accepts the certificate in its prompt and saves the exception.
+        u = urlparse(SELF_SIGNED)
+        peer = QSslCertificate.fromPath(SELF_SIGNED_CERT)[0]
+        cfg = QgsAuthConfigSslServer()
+        cfg.setSslCertificate(peer)
+        cfg.setSslHostPort(f"{u.hostname}:{u.port}")
+        cfg.setSslIgnoredErrorEnums([QSslError.SelfSignedCertificate, QSslError.HostNameMismatch])
+        cfg.setSslPeerVerifyMode(QSslSocket.VerifyNone)
+        assert am.storeSslCertCustomConfig(cfg), "could not store the SSL server exception"
+        QgsNetworkAccessManager.instance().clearConnectionCache()
+        res = call(c.test_connection, SELF_SIGNED)
+        check("self-signed: REST works once QGIS accepted the certificate", res.ok, res.message)
+        ok, err = ws_probe(SELF_SIGNED)
+        check("self-signed: live channel uses the certificate QGIS accepted", ok, err)
+        other = QSslCertificate.fromPath(CA)[0]
+        check("self-signed: a different certificate for the same server is still refused",
+              not accepted_by_qgis(u.hostname, u.port, other) and accepted_by_qgis(u.hostname, u.port, peer))
 
     c.shutdown()
     failed = [r for r in RESULTS if not r[1]]

@@ -50,7 +50,7 @@ curl https://$COLLAB_DOMAIN/health/ready
 **Plugin:**
 
 ```sh
-python3 scripts/package_plugin.py    # -> dist/qgis_collab-1.0.2.zip
+python3 scripts/package_plugin.py    # -> dist/qgis_collab-1.0.3.zip
 ```
 
 In QGIS, open *Plugins → Manage and Install Plugins → Install from ZIP*. Then open the **QGIS Collab** panel,

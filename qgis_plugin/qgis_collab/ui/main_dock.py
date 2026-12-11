@@ -42,7 +42,7 @@ from .common import (
     status_label,
 )
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 TAGLINE = "One Map. One Team. Real-Time Collaboration."
 SUBTITLE = "Collaborate on geospatial annotations in real time."
 RIGHT_DOCK = qt_enum(Qt, "DockWidgetArea.RightDockWidgetArea", "RightDockWidgetArea")

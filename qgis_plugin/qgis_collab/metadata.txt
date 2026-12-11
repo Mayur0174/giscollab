@@ -4,7 +4,7 @@ qgisMinimumVersion=3.28
 qgisMaximumVersion=3.99
 description=Collaborate on geospatial polygon annotations in real time.
 about=QGIS Collab lets 2-10 annotators work on the same annotation project simultaneously over the internet. Create a private room (five-digit Room ID + five-digit key), see teammates' polygons forming live, their cursors, lock-protected collaborative editing, automatic saving to a central PostGIS server, offline recovery, history, undo/redo and GeoJSON/GeoPackage import and export. Satellite imagery stays on each computer; only annotation geometry and metadata are transmitted. Requires a QGIS Collab server (FastAPI + PostGIS, deployable with Docker Compose).
-version=1.0.2
+version=1.0.3
 author=QGIS Collab contributors
 email=noreply@example.com
 tracker=https://github.com/mayur0174/giscollab/issues
@@ -17,6 +17,7 @@ experimental=False
 deprecated=False
 server=False
 hasProcessingProvider=no
-changelog=1.0.2 - QGIS's own editing tools (vertex, reshape, split, merge, rings, parts, attribute table...) work on the shared layer and sync for everyone; Shapefile and Shapefile + GeoJSON export; the panel and Test connection now explain live-connection failures; proxy and certificate settings of QGIS apply to the live connection.
+changelog=1.0.3 - Self-signed certificates: once QGIS has accepted the server's certificate, the live connection accepts that same certificate too (fixes "Reconnecting – The certificate is self-signed, and untrusted").
+    1.0.2 - QGIS's own editing tools (vertex, reshape, split, merge, rings, parts, attribute table...) work on the shared layer and sync for everyone; Shapefile and Shapefile + GeoJSON export; the panel and Test connection now explain live-connection failures; proxy and certificate settings of QGIS apply to the live connection.
     1.0.1 - Fix: Join Room dialog crashed (remembered room ID); safer boundary, import and dialog clean-up.
     1.0.0 - First release: rooms, live drawing, live cursors, locked editing, sync & recovery, history, undo/redo, import/export.

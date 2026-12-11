@@ -97,14 +97,23 @@ def test_qgis_tls_and_connection_diagnostics(migrated_db, tmp_path):
     if py is None:
         pytest.skip("No Python interpreter with QGIS bindings found (set QGIS_PYTHON)")
     crt, key, ca = _make_test_ca(tmp_path)
+    ss = tmp_path / "self-signed"
+    ss.mkdir()
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "c.pem",
+                    "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
+                   check=True, capture_output=True, cwd=str(ss))
     srv = ServerProcess(tls=(str(crt), str(key), str(ca)))
+    srv_ss = ServerProcess(tls=(str(ss / "c.pem"), str(ss / "k.pem"), str(ss / "c.pem")))
     srv.start()
+    srv_ss.start()
     try:
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-        proc = subprocess.run([py, str(TLS_PARITY), srv.url, str(ca)], capture_output=True, text=True,
-                              timeout=300, env=env)
+        proc = subprocess.run([py, str(TLS_PARITY), srv.url, str(ca), srv_ss.url, str(ss / "c.pem")],
+                              capture_output=True, text=True, timeout=300, env=env)
     finally:
         srv.stop()
+        srv_ss.stop()
     out = proc.stdout + "\n" + proc.stderr
+    print(proc.stdout)  # the scenario lines, visible with pytest -s
     assert proc.returncode == 0, out[-6000:]
     assert '"failed": 0' in proc.stdout, out[-6000:]

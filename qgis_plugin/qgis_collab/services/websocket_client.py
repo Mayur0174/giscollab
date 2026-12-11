@@ -17,7 +17,7 @@ import base64
 import hashlib
 import os
 import struct
-from typing import Optional
+from typing import Dict, Optional
 from urllib.parse import urlparse
 
 from qgis.PyQt.QtCore import QObject, QTimer, QUrl, pyqtSignal
@@ -231,9 +231,16 @@ class Rfc6455Transport(BaseTransport):
 
     def _on_ssl_errors(self, errors) -> None:
         msgs = "; ".join(e.errorString() for e in errors)
+        if self._sock is not None and accepted_by_qgis(self._host, self._port, self._sock.peerCertificate()):
+            # QGIS already accepted this exact certificate for this server (its certificate prompt, a saved
+            # SSL server exception, or a trusted CA), e.g. a self-signed one: trust it here too.
+            log.info(f"Using the certificate QGIS accepted for {self._host}:{self._port} ({msgs})")
+            self._sock.ignoreSslErrors(errors)
+            return
         log.warning(f"TLS error connecting to collaboration server: {msgs}")
-        self.errorOccurred.emit(f"TLS certificate error: {msgs}")
-        # Never ignore certificate errors: the connection is aborted.
+        self.errorOccurred.emit(f"TLS certificate error: {msgs}. QGIS has not accepted this server's certificate: "
+                                "use Server settings → Test connection and accept it when QGIS asks, or add it in "
+                                "Settings → Options → Authentication")
 
     def _on_socket_error(self, _err) -> None:
         if self._sock is not None:
@@ -395,6 +402,22 @@ def _mask_fast(payload: bytes, mask: bytes) -> bytes:
     key = int.from_bytes((mask * reps)[:n], "big")
     data = int.from_bytes(payload, "big")
     return (data ^ key).to_bytes(n, "big")
+
+
+_ACCEPTED_CERTS: Dict[str, bytes] = {}  # "host:port" -> DER of the certificate QGIS accepted for a REST request
+
+
+def remember_accepted_certificate(host: str, port: int, cert) -> None:
+    """Record the certificate of a server that QGIS's network manager connected to successfully."""
+    der = bytes(cert.toDer()) if cert is not None and not cert.isNull() else b""
+    if host and der:
+        _ACCEPTED_CERTS[f"{host.lower()}:{port}"] = der
+
+
+def accepted_by_qgis(host: str, port: int, cert) -> bool:
+    """True if QGIS accepted exactly this certificate for this host and port (never a different certificate)."""
+    der = bytes(cert.toDer()) if cert is not None and not cert.isNull() else b""
+    return bool(der) and _ACCEPTED_CERTS.get(f"{host.lower()}:{port}") == der
 
 
 def apply_qgis_ca_certificates(sock: QSslSocket) -> None:

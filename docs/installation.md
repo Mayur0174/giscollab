@@ -16,7 +16,7 @@ environment.
 1. Build the ZIP (or use the one you were given):
 
    ```sh
-   python3 scripts/package_plugin.py      # -> dist/qgis_collab-1.0.2.zip
+   python3 scripts/package_plugin.py      # -> dist/qgis_collab-1.0.3.zip
    ```
 
 2. In QGIS: **Plugins → Manage and Install Plugins… → Install from ZIP**, select the file and press
